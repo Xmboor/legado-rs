@@ -1,0 +1,18 @@
+{
+  "name": "Cargo.toml",
+  "path": "Cargo.toml",
+  "sha": "e68aea933b3769d6157ecd3e28d8f6b38483a102",
+  "size": 1603,
+  "url": "https://api.github.com/repos/Xmboor/legado-rs/contents/Cargo.toml?ref=main",
+  "html_url": "https://github.com/Xmboor/legado-rs/blob/main/Cargo.toml",
+  "git_url": "https://api.github.com/repos/Xmboor/legado-rs/git/blobs/e68aea933b3769d6157ecd3e28d8f6b38483a102",
+  "download_url": "https://raw.githubusercontent.com/Xmboor/legado-rs/main/Cargo.toml",
+  "type": "file",
+  "content": "W3BhY2thZ2VdCm5hbWUgPSAibGVnYWRvLXJzIgp2ZXJzaW9uID0gIjAuMy4w\nIgplZGl0aW9uID0gIjIwMjEiCmRlZmF1bHQtcnVuID0gImxlZ2Fkby1ycyIK\nCltsaWJdCm5hbWUgPSAibGVnYWRvX3JzIgpwYXRoID0gInNyYy9saWIucnMi\nCgpbW2Jpbl1dCm5hbWUgPSAibGVnYWRvLXJzIgpwYXRoID0gInNyYy9tYWlu\nLnJzIgoKW2ZlYXR1cmVzXQpndWkgPSBbImRlcDplZnJhbWUiLCAiZGVwOmVn\ndWkiLCAiZGVwOndpbmRvdy12aWJyYW5jeSIsICJkZXA6cmF3LXdpbmRvdy1o\nYW5kbGUiXQoKW2RlcGVuZGVuY2llc10KYW55aG93ID0gIjEiCnRoaXNlcnJv\nciA9ICIyIgpzZXJkZSA9IHsgdmVyc2lvbiA9ICIxIiwgZmVhdHVyZXMgPSBb\nImRlcml2ZSJdIH0Kc2VyZGVfanNvbiA9ICIxIgpyZWdleCA9ICIxIgpmYW5j\neS1yZWdleCA9ICIwLjE2IgpvbmNlX2NlbGwgPSAiMSIKdXJsID0gIjIiCnBl\ncmNlbnQtZW5jb2RpbmcgPSAiMiIKZW5jb2RpbmdfcnMgPSAiMC44IgpodG1s\nLWVzY2FwZSA9ICIwLjIiCmNocm9ubyA9IHsgdmVyc2lvbiA9ICIwLjQiLCBk\nZWZhdWx0LWZlYXR1cmVzID0gZmFsc2UsIGZlYXR1cmVzID0gWyJzdGQiLCAi\nY2xvY2siLCAic2VyZGUiXSB9CmVnby10cmVlID0gIjAuMTAiCgpzY3JhcGVy\nID0gIjAuMjMiCgp0b2tpbyA9IHsgdmVyc2lvbiA9ICIxIiwgZmVhdHVyZXMg\nPSBbInJ0LW11bHRpLXRocmVhZCIsICJtYWNyb3MiLCAidGltZSIsICJzeW5j\nIl0gfQpyZXF3ZXN0ID0geyB2ZXJzaW9uID0gIjAuMTIiLCBkZWZhdWx0LWZl\nYXR1cmVzID0gZmFsc2UsIGZlYXR1cmVzID0gWyJuYXRpdmUtdGxzIiwgImd6\naXAiLCAiYnJvdGxpIiwgImh0dHAyIiwgImJsb2NraW5nIiwgImNvb2tpZXMi\nXSB9Cgpib2FfZW5naW5lID0geyB2ZXJzaW9uID0gIjAuMjAiLCBkZWZhdWx0\nLWZlYXR1cmVzID0gZmFsc2UsIGZlYXR1cmVzID0gWyJhbm5leC1iIl0gfQpp\nbWFnZSA9IHsgdmVyc2lvbiA9ICIwLjI1IiwgZGVmYXVsdC1mZWF0dXJlcyA9\nIGZhbHNlLCBmZWF0dXJlcyA9IFsicG5nIiwgImpwZWciLCAid2VicCIsICJn\naWYiXSB9CnJlZGIgPSAiMyIKc3hkLWRvY3VtZW50ID0gIjAuMyIKc3hkLXhw\nYXRoID0gIjAuNCIKCmVmcmFtZSA9IHsgdmVyc2lvbiA9ICIwLjMxIiwgZGVm\nYXVsdC1mZWF0dXJlcyA9IGZhbHNlLCBvcHRpb25hbCA9IHRydWUsIGZlYXR1\ncmVzID0gWyJnbG93Il0gfQplZ3VpID0geyB2ZXJzaW9uID0gIjAuMzEiLCBk\nZWZhdWx0LWZlYXR1cmVzID0gZmFsc2UsIG9wdGlvbmFsID0gdHJ1ZSB9Cndp\nbmRvdy12aWJyYW5jeSA9IHsgdmVyc2lvbiA9ICIwLjUiLCBvcHRpb25hbCA9\nIHRydWUgfQpyYXctd2luZG93LWhhbmRsZSA9IHsgdmVyc2lvbiA9ICIwLjYi\nLCBvcHRpb25hbCA9IHRydWUgfQp3aW5kb3dzLXN5cyA9IHsgdmVyc2lvbiA9\nICIwLjYxIiwgZmVhdHVyZXMgPSBbIldpbjMyX0ZvdW5kYXRpb24iLCAiV2lu\nMzJfU3lzdGVtX0NvbnNvbGUiLCAiV2luMzJfR3JhcGhpY3NfRHdtIl0gfQoK\nW2Rldi1kZXBlbmRlbmNpZXNdCnRlbXBmaWxlID0gIjMiCgpbcHJvZmlsZS5y\nZWxlYXNlXQpvcHQtbGV2ZWwgPSAyCmx0byA9ICJ0aGluIgpjb2RlZ2VuLXVu\naXRzID0gNApzdHJpcCA9ICJkZWJ1Z2luZm8iCg==\n",
+  "encoding": "base64",
+  "_links": {
+    "self": "https://api.github.com/repos/Xmboor/legado-rs/contents/Cargo.toml?ref=main",
+    "git": "https://api.github.com/repos/Xmboor/legado-rs/git/blobs/e68aea933b3769d6157ecd3e28d8f6b38483a102",
+    "html": "https://github.com/Xmboor/legado-rs/blob/main/Cargo.toml"
+  }
+}

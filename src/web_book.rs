@@ -26,6 +26,9 @@ pub struct BookInfo {
     pub last_chapter: String,
     pub book_url: String,
     pub toc_url: String,
+    /// 书架分组（追更中 / 养肥区 / 已读完 / 空=未分组）
+    #[serde(default)]
+    pub group: String,
     pub variables: HashMap<String, String>,
 }
 

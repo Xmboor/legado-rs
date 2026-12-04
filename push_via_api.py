@@ -84,7 +84,7 @@ def collect_files():
     for dirpath, dirnames, filenames in os.walk(ROOT):
         dirnames[:] = [d for d in dirnames if d not in (".git", "target", "legado-rs-data", "fixtures_html")]
         for name in filenames:
-            if name in ("check.txt", "t.txt", "f.txt") or name.startswith("patch_"):
+            if name in ("check.txt", "t.txt", "f.txt") or name.startswith(("patch_", "frag_")):
                 continue
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, ROOT).replace("\\", "/")

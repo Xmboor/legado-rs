@@ -16,6 +16,7 @@ pub mod rss_book;
 pub mod rule;
 pub mod search;
 pub mod storage;
+pub mod theme;
 pub mod source;
 pub mod web_book;
 

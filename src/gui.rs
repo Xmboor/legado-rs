@@ -10,7 +10,8 @@
 use crate::fetch_book::SourceClient;
 use crate::search::{self, SourceStats};
 use crate::source::{parse_book_sources, BookSource};
-use crate::storage::{Store, TOC_CACHE, CONTENT_CACHE, SHELF, PROGRESS, SOURCES};
+use crate::storage::{Store, TOC_CACHE, CONTENT_CACHE, SHELF, PROGRESS, SOURCES, KV};
+use crate::theme::ReaderSettings;
 use crate::web_book::{BookInfo, Chapter, Content};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -54,11 +55,25 @@ pub enum UiEvent {
         cleaned: usize,
     },
     RssImportText(String),
+    CacheProgress {
+        done: usize,
+        total: usize,
+        title: String,
+    },
+    CachePut {
+        url: String,
+        body: String,
+    },
+    CacheDone {
+        count: usize,
+        total: usize,
+    },
     Failed(String),
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum View {
+    Home,
     Shelf,
     Explore,
     Search,
@@ -66,6 +81,7 @@ pub enum View {
     Rss,
     Rules,
     Reader,
+    Settings,
 }
 
 pub struct App {
@@ -117,6 +133,15 @@ pub struct App {
     pub rss_paste: String,
     // 净化替换规则
     pub rules: Vec<crate::replace::ReplaceRule>,
+    // 阅读设置与主题（参照 Fushi）
+    pub settings: ReaderSettings,
+    pub settings_open: bool,
+    pub reader_page: usize,
+    pub reader_pages: usize,
+    pub cache_task: Option<(usize, usize, String)>,
+    pub shelf_group: String,
+    pub progress_map: std::collections::HashMap<String, (usize, usize)>,
+    pub last_read: Option<String>,
     pub rules_path: String,
     // 封面图
     pub covers: HashMap<String, egui::TextureHandle>,
@@ -171,6 +196,8 @@ impl App {
             .collect();
         let (tx, rx) = mpsc::channel();
         let (img_tx, img_rx) = mpsc::channel();
+        let settings = Self::load_settings(&store);
+        let last_read = store.get_raw(KV, "last_read").ok().flatten();
         let mut app = App {
             store,
             sources,
@@ -217,6 +244,14 @@ impl App {
             cover_pending: std::collections::HashSet::new(),
             img_tx,
             img_rx,
+            settings,
+            settings_open: false,
+            reader_page: 0,
+            reader_pages: 0,
+            cache_task: None,
+            shelf_group: "全部".to_string(),
+            progress_map: std::collections::HashMap::new(),
+            last_read,
         };
         app.reload_rules();
         app.reload_rss();
@@ -288,13 +323,14 @@ pub(crate) fn dim() -> egui::Color32 {
     egui::Color32::from_rgb(158, 164, 178)
 }
 
-pub(crate) fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) {
+pub(crate) fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::group(ui.style())
         .fill(card_color())
         .stroke(egui::Stroke::NONE)
         .rounding(egui::Rounding::same(10))
         .inner_margin(egui::Margin::symmetric(12, 8))
-        .show(ui, add);
+        .show(ui, add)
+        .inner
 }
 
 /// 主操作按钮
@@ -440,6 +476,16 @@ impl App {
                 UiEvent::RssImportText(text) => {
                     self.rss_import_text(&text);
                 }
+                UiEvent::CacheProgress { done, total, title } => {
+                    self.cache_task = Some((done, total, title));
+                }
+                UiEvent::CachePut { url, body } => {
+                    let _ = self.store.put_raw(CONTENT_CACHE, &url, &body);
+                }
+                UiEvent::CacheDone { count, total } => {
+                    self.cache_task = None;
+                    self.toast = format!("缓存完成 {}/{} 章", count, total);
+                }
                 UiEvent::Failed(e) => {
                     self.toast = e.clone();
                     self.reader_error = e;
@@ -463,6 +509,7 @@ impl App {
                 ui.label(egui::RichText::new("Rust 引擎").size(12.0).weak());
                 ui.add_space(12.0);
                 for (v, label) in [
+                    (View::Home, "首页"),
                     (View::Shelf, "书架"),
                     (View::Explore, "发现"),
                     (View::Search, "搜索"),
@@ -470,6 +517,7 @@ impl App {
                     (View::Rss, "订阅"),
                     (View::Rules, "规则"),
                     (View::Reader, "阅读"),
+                    (View::Settings, "设置"),
                 ] {
                     let sel = self.view == v;
                     let fill = if sel {
@@ -540,6 +588,7 @@ impl App {
             });
 
         egui::CentralPanel::default().show(ctx, |ui| match self.view {
+            View::Home => self.draw_home(ui),
             View::Shelf => self.draw_shelf(ui),
             View::Explore => self.draw_explore(ui),
             View::Search => self.draw_search(ui),
@@ -547,64 +596,186 @@ impl App {
             View::Rss => self.draw_rss(ui),
             View::Rules => self.draw_rules(ui),
             View::Reader => self.draw_reader(ui),
+            View::Settings => self.draw_settings(ui),
         });
     }
 
     fn draw_shelf(&mut self, ui: &mut egui::Ui) {
         ui.label(egui::RichText::new("书架").size(22.0).strong());
         ui.add_space(6.0);
-        if self.shelf.is_empty() {
+        self.reload_progress();
+        let mut groups: Vec<String> = vec!["全部".to_string()];
+        for (_, b) in &self.shelf {
+            if !b.group.is_empty() && !groups.contains(&b.group) {
+                groups.push(b.group.clone());
+            }
+        }
+        for gd in ["追更中", "养肥区", "已读完"] {
+            if !groups.iter().any(|x| x == gd) {
+                groups.push(gd.to_string());
+            }
+        }
+        ui.horizontal(|ui| {
+            for g in &groups {
+                if ui.selectable_label(&self.shelf_group == g, g).clicked() {
+                    self.shelf_group = g.clone();
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add(ghost_btn(if self.settings.shelf_grid { "列表" } else { "封面墙" }))
+                    .clicked()
+                {
+                    self.settings.shelf_grid = !self.settings.shelf_grid;
+                    self.save_settings();
+                }
+                ui.label(egui::RichText::new(format!("{} 本", self.shelf.len())).size(12.5).weak());
+            });
+        });
+        ui.add_space(8.0);
+        let list: Vec<(String, BookInfo)> = self
+            .shelf
+            .iter()
+            .filter(|(_, b)| self.shelf_group == "全部" || b.group == self.shelf_group)
+            .cloned()
+            .collect();
+        if list.is_empty() {
             ui.label(
-                egui::RichText::new("书架为空。去「发现」或「搜索」找到书后点「加入书架」。")
+                egui::RichText::new("书架为空（或该分组没有书）。去「发现」或「搜索」找书后点「加入书架」。")
                     .weak(),
             );
             return;
         }
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for (url, b) in self.shelf.clone() {
-                let sub = if b.author.is_empty() {
-                    b.last_chapter.clone()
-                } else {
-                    format!(
-                        "{} · {}",
-                        b.author,
-                        b.last_chapter
-                            .lines()
-                            .next()
-                            .unwrap_or_default()
-                    )
-                };
-                card(ui, |ui| {
+        if self.settings.shelf_grid {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for chunk in list.chunks(4) {
                     ui.horizontal(|ui| {
-                        if let Some(t) = self.cover(ui.ctx(), &b.cover_url) {
-                            ui.add(
-                                egui::Image::from_texture(&t)
-                                    .max_size(egui::vec2(42.0, 56.0))
-                                    .rounding(egui::Rounding::same(4)),
-                            );
+                        for (url, b) in chunk {
+                            let url = url.clone();
+                            let b = b.clone();
+                            card(ui, |ui| {
+                                ui.set_max_width(200.0);
+                                ui.vertical_centered(|ui| {
+                                    if let Some(t) = self.cover(ui.ctx(), &b.cover_url) {
+                                        ui.add(
+                                            egui::Image::from_texture(&t)
+                                                .max_size(egui::vec2(96.0, 132.0))
+                                                .rounding(egui::Rounding::same(6)),
+                                        );
+                                    } else {
+                                        ui.add(
+                                            egui::Button::new(
+                                                egui::RichText::new(
+                                                    b.name.chars().next().unwrap_or('书').to_string(),
+                                                )
+                                                .size(30.0)
+                                                .weak(),
+                                            )
+                                            .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18))
+                                            .stroke(egui::Stroke::NONE)
+                                            .rounding(egui::Rounding::same(6))
+                                            .min_size(egui::vec2(96.0, 132.0)),
+                                        );
+                                    }
+                                    ui.add_space(4.0);
+                                    if ui.add(title_btn(&b.name)).clicked() {
+                                        self.open_book(&url, &b);
+                                    }
+                                    if let Some((i, t)) = self.progress_map.get(&url).copied() {
+                                        if t > 0 {
+                                            let f = (i as f32 / t as f32).min(1.0);
+                                            ui.add(
+                                                egui::ProgressBar::new(f)
+                                                    .text(format!("{}%", (f * 100.0) as i32))
+                                                    .desired_width(120.0),
+                                            );
+                                        }
+                                    } else {
+                                        ui.label(egui::RichText::new("未开始").size(12.0).weak());
+                                    }
+                                });
+                            });
+                            ui.add_space(4.0);
                         }
-                        ui.vertical(|ui| {
-                            if ui.add(title_btn(&b.name)).clicked() {
-                                self.open_book(&url, &b);
+                    });
+                    ui.add_space(4.0);
+                }
+            });
+        } else {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for (url, b) in list {
+                    let sub = {
+                        let mut t = if b.author.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{} · ", b.author)
+                        };
+                        if let Some((i, total)) = self.progress_map.get(&url).copied() {
+                            t.push_str(&format!("第 {}/{} 章", i + 1, total));
+                        } else if !b.last_chapter.is_empty() {
+                            t.push_str(&format!(
+                                "最新 {}",
+                                b.last_chapter.lines().next().unwrap_or_default()
+                            ));
+                        }
+                        t
+                    };
+                    card(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if let Some(t) = self.cover(ui.ctx(), &b.cover_url) {
+                                ui.add(
+                                    egui::Image::from_texture(&t)
+                                        .max_size(egui::vec2(44.0, 60.0))
+                                        .rounding(egui::Rounding::same(5)),
+                                );
                             }
-                            ui.label(egui::RichText::new(sub).size(12.5).weak());
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add(ghost_btn("移除")).clicked() {
-                                let _ = self.store.remove(SHELF, &url);
-                                self.shelf.retain(|(k, _)| k != &url);
-                            }
-                            if ui.add(action_btn("阅读")).clicked() {
-                                self.open_book(&url, &b);
-                            }
+                            ui.vertical(|ui| {
+                                if ui.add(title_btn(&b.name)).clicked() {
+                                    self.open_book(&url.clone(), &b);
+                                }
+                                ui.label(egui::RichText::new(sub).size(12.5).weak());
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.add(ghost_btn("移除")).clicked() {
+                                    let _ = self.store.remove(SHELF, &url);
+                                    self.shelf.retain(|(k, _)| k != &url);
+                                }
+                                let cur_group = if b.group.is_empty() {
+                                    "未分组".to_string()
+                                } else {
+                                    b.group.clone()
+                                };
+                                let mut picked = cur_group.clone();
+                                egui::ComboBox::from_id_salt(("grp", url.clone()))
+                                    .selected_text(cur_group.clone())
+                                    .show_ui(ui, |ui| {
+                                        for g in ["未分组", "追更中", "养肥区", "已读完"] {
+                                            ui.selectable_value(&mut picked, g.to_string(), g);
+                                        }
+                                    });
+                                if picked != cur_group {
+                                    let mut nb = b.clone();
+                                    nb.group = if picked == "未分组" {
+                                        String::new()
+                                    } else {
+                                        picked.clone()
+                                    };
+                                    let _ = self.store.put_json(SHELF, &url, &nb);
+                                    if let Some(slot) = self.shelf.iter_mut().find(|(k, _)| k == &url) {
+                                        slot.1 = nb;
+                                    }
+                                }
+                                if ui.add(action_btn("阅读")).clicked() {
+                                    self.open_book(&url.clone(), &b);
+                                }
+                            });
                         });
                     });
-                });
-                ui.add_space(2.0);
-            }
-        });
+                    ui.add_space(2.0);
+                }
+            });
+        }
     }
-
     fn draw_explore(&mut self, ui: &mut egui::Ui) {
         ui.heading("发现");
         ui.horizontal(|ui| {
@@ -786,7 +957,7 @@ impl App {
     }
 
     fn draw_sources(&mut self, ui: &mut egui::Ui) {
-        ui.heading("书源管理");
+        ui.label(egui::RichText::new("书源管理").size(22.0).strong());
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.import_path)
@@ -796,42 +967,129 @@ impl App {
             if ui.add(action_btn("导入")).clicked() {
                 self.do_import();
             }
+            if ui.add(ghost_btn("全部启用")).clicked() {
+                self.sources_batch(true);
+            }
+            if ui.add(ghost_btn("全部停用")).clicked() {
+                self.sources_batch(false);
+            }
         });
+        ui.add_space(4.0);
+        let on_cnt = self.sources.iter().filter(|x| x.enabled).count();
+        let c_cnt = self
+            .sources
+            .iter()
+            .filter(|x| !x.search_url.trim().is_empty())
+            .count();
+        ui.label(
+            egui::RichText::new(format!(
+                "{} 个源 · {} 启用 · {} 可搜索",
+                self.sources.len(),
+                on_cnt,
+                c_cnt
+            ))
+            .size(12.5)
+            .weak(),
+        );
         ui.add_space(6.0);
         egui::ScrollArea::vertical().show(ui, |ui| {
             let list = self.sources.clone();
             for (i, s) in list.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(format!(
-                        "[{}] {} — {} {}",
-                        i,
-                        s.book_source_name,
-                        s.book_source_url,
-                        if s.search_url.trim().is_empty() {
-                            ""
-                        } else {
-                            "(可搜索)"
-                        }
-                    ));
-                    if ui.add(ghost_btn("删除")).clicked() {
-                        let _ = self.store.remove(SOURCES, &s.book_source_url);
-                        self.sources.remove(i);
-                        self.clients.remove(&s.book_source_url);
-                        self.toast = format!("已删除 {}", s.book_source_name);
+                let mut on = s.enabled;
+                let label = if s.enabled { "启用" } else { "停用" };
+                let meta = {
+                    let mut t = s.book_source_url.clone();
+                    if !s.search_url.trim().is_empty() {
+                        t.push_str(" · 可搜索");
                     }
+                    let cats = s.explore_entries().len();
+                    if cats > 0 {
+                        t.push_str(&format!(" · {} 分类", cats));
+                    }
+                    if let Some(g) = s.book_source_group.as_deref() {
+                        if !g.trim().is_empty() {
+                            t.push_str(&format!(" · {}", g));
+                        }
+                    }
+                    t
+                };
+                card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("●")
+                                .size(13.0)
+                                .color(if s.enabled {
+                                    egui::Color32::from_rgb(96, 200, 130)
+                                } else {
+                                    egui::Color32::from_rgb(120, 124, 134)
+                                }),
+                        );
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new(&s.book_source_name).size(15.5).strong());
+                            ui.label(egui::RichText::new(meta).size(12.5).weak());
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add(ghost_btn("删除")).clicked() {
+                                let _ = self.store.remove(SOURCES, &s.book_source_url);
+                                self.sources.remove(i);
+                                self.clients.remove(&s.book_source_url);
+                                self.toast = format!("已删除 {}", s.book_source_name);
+                            }
+                            if ui.checkbox(&mut on, label).changed() {
+                                self.source_toggle(i, on);
+                            }
+                        });
+                    });
                 });
+                ui.add_space(2.0);
             }
         });
     }
 
+    fn source_toggle(&mut self, idx: usize, on: bool) {
+        if let Some(s) = self.sources.get(idx).cloned() {
+            let mut ns = (*s).clone();
+            ns.enabled = on;
+            let key = ns.book_source_url.clone();
+            if let Ok(json) = serde_json::to_string(&ns) {
+                let _ = self.store.put_raw(SOURCES, &key, &json);
+            }
+            self.sources[idx] = std::sync::Arc::new(ns);
+            self.clients.remove(&key);
+        }
+    }
+
+    fn sources_batch(&mut self, on: bool) {
+        let mut pairs = Vec::new();
+        for s in &self.sources {
+            let mut ns = (**s).clone();
+            ns.enabled = on;
+            pairs.push((
+                ns.book_source_url.clone(),
+                serde_json::to_string(&ns).unwrap_or_default(),
+            ));
+        }
+        let _ = self.store.put_many(SOURCES, &pairs);
+        for s in self.sources.iter_mut() {
+            let mut ns = (**s).clone();
+            ns.enabled = on;
+            *s = std::sync::Arc::new(ns);
+        }
+        self.clients.clear();
+        self.toast = if on {
+            "书源已全部启用".to_string()
+        } else {
+            "书源已全部停用".to_string()
+        };
+    }
     fn draw_reader(&mut self, ui: &mut egui::Ui) {
         let Some(book) = self.reader_book.clone() else {
-            ui.heading("阅读");
-            ui.label("从书架或搜索结果里选一本书开始阅读。");
+            ui.label(egui::RichText::new("阅读").size(22.0).strong());
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("从书架或搜索结果里选一本书开始阅读。").weak());
             return;
         };
         if self.reader_chapters.is_empty() {
-            // 尝试本地目录缓存
             if let Some(cached) = self
                 .store
                 .get_json::<Vec<Chapter>>(TOC_CACHE, &self.reader_toc_key())
@@ -841,104 +1099,255 @@ impl App {
                 self.reader_chapters = cached;
             }
         }
+        let th = self.settings.active_theme();
+        let mode_page = self.settings.mode == "翻页";
         ui.horizontal(|ui| {
-            ui.heading(&book.name);
+            if ui.add(ghost_btn("← 书架")).clicked() {
+                self.view = View::Shelf;
+            }
+            ui.label(egui::RichText::new(&book.name).size(17.0).strong());
             if !book.author.is_empty() {
-                ui.label(format!("· {}", book.author));
+                ui.label(egui::RichText::new(format!("· {}", book.author)).size(13.0).weak());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(ghost_btn("上一章")).clicked() && self.reader_index > 0 {
-                    self.reader_index -= 1;
-                    self.fetch_content();
+                if ui
+                    .add(ghost_btn(if mode_page { "翻页" } else { "滚动" }))
+                    .clicked()
+                {
+                    self.settings.mode = if mode_page {
+                        "滚动".to_string()
+                    } else {
+                        "翻页".to_string()
+                    };
+                    self.reader_page = 0;
+                    self.save_settings();
                 }
-                if ui.add(ghost_btn("下一章")).clicked()
+                if ui.add(ghost_btn(&format!("主题·{}", th.name))).clicked() {
+                    let names: Vec<&str> = crate::theme::THEMES.iter().map(|t| t.name).collect();
+                    let cur = names
+                        .iter()
+                        .position(|n| *n == self.settings.theme)
+                        .unwrap_or(0);
+                    self.settings.theme = names[(cur + 1) % names.len()].to_string();
+                    self.save_settings();
+                }
+                if ui.add(ghost_btn("排版")).clicked() {
+                    self.settings_open = !self.settings_open;
+                }
+                if ui
+                    .add(action_btn("下一章 ›"))
+                    .clicked()
                     && self.reader_index + 1 < self.reader_chapters.len()
                 {
                     self.reader_index += 1;
+                    self.reader_page = 0;
                     self.fetch_content();
                 }
-                ui.add(
-                    egui::DragValue::new(&mut self.reader_font)
-                        .prefix("字号 ")
-                        .range(12.0..=40.0)
-                        .speed(0.5),
-                );
-            });
-        });
-        ui.add_space(4.0);
-        // 目录抽屉
-        let toc = egui::ScrollArea::vertical()
-            .id_salt("toc")
-            .max_height(140.0)
-            .show(ui, |ui| {
-                let chapters = self.reader_chapters.clone();
-                for (i, c) in chapters.iter().enumerate() {
-                    if ui
-                        .selectable_label(i == self.reader_index, &c.title)
-                        .clicked()
-                    {
-                        self.reader_index = i;
-                        self.fetch_content();
-                    }
+                if ui.add(ghost_btn("‹ 上一章")).clicked() && self.reader_index > 0 {
+                    self.reader_index -= 1;
+                    self.reader_page = 0;
+                    self.fetch_content();
                 }
             });
-        let _ = toc;
-        ui.separator();
-        if !self.reader_error.is_empty() {
-            ui.colored_label(egui::Color32::RED, &self.reader_error);
+        });
+        if self.settings_open {
+            let changed = egui::Window::new("排版微调")
+                .collapsible(false)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    let c = self.draw_typography_panel(ui);
+                    ui.separator();
+                    if ui.add(ghost_btn("关闭")).clicked() {
+                        self.settings_open = false;
+                    }
+                    c
+                })
+                .and_then(|r| r.inner)
+                .unwrap_or(false);
+            if changed {
+                self.save_settings();
+            }
         }
-        egui::ScrollArea::vertical()
-            .id_salt("content")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                // 居中栏：阅读宽度约 780px，段落间留白
-                let avail = ui.available_width();
-                let col = 780.0_f32.min(avail - 24.0);
-                let pad = ((avail - col) / 2.0).max(6.0);
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(pad);
-                    ui.vertical(|ui| {
-                        ui.set_max_width(col - pad);
-                        let size = self.reader_font;
-                        let text = self.reader_content.clone();
-                        if text.is_empty() {
-                            ui.label(
-                                egui::RichText::new("正在加载正文…（点上方目录里的章节开始）")
-                                    .weak(),
-                            );
+        ui.horizontal(|ui| {
+            let cur = self
+                .reader_chapters
+                .get(self.reader_index)
+                .map(|c| c.title.clone())
+                .unwrap_or_else(|| "—".to_string());
+            ui.label(
+                egui::RichText::new(format!("第 {} 章 · {}", self.reader_index + 1, cur))
+                    .size(14.0)
+                    .weak(),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some((done, total, title)) = self.cache_task.clone() {
+                    if ui.add(ghost_btn("停止")).clicked() {
+                        self.stop_flag.store(true, Ordering::Relaxed);
+                    }
+                    ui.add(
+                        egui::ProgressBar::new(if total > 0 {
+                            done as f32 / total as f32
                         } else {
-                            for para in text.split('\n') {
-                                let para = para.trim();
-                                if para.is_empty() {
-                                    continue;
-                                }
-                                ui.label(
-                                    egui::RichText::new(para)
-                                        .size(size)
-                                        .line_height(Some(size * 1.7))
-                                        .color(egui::Color32::from_rgb(214, 218, 228)),
-                                );
-                                ui.add_space(7.0);
-                            }
-                        }
-                        ui.add_space(14.0);
-                        if self.reader_index + 1 < self.reader_chapters.len() {
-                            ui.horizontal(|ui| {
-                                if ui.add(action_btn("下一章 →")).clicked() {
-                                    self.reader_index += 1;
-                                    self.fetch_content();
+                            0.0
+                        })
+                        .text(format!("缓存 {}/{} · {}", done, total, title)),
+                    );
+                } else if ui
+                    .add(ghost_btn(&format!("缓存 {} 章", self.settings.cache_ahead)))
+                    .clicked()
+                {
+                    self.cache_ahead();
+                }
+            });
+        });
+        if !self.reader_error.is_empty() {
+            ui.colored_label(egui::Color32::from_rgb(235, 120, 120), &self.reader_error);
+        }
+        ui.add_space(2.0);
+        let bg = egui::Color32::from_rgb(th.bg[0], th.bg[1], th.bg[2]);
+        let fg = egui::Color32::from_rgb(th.text[0], th.text[1], th.text[2]);
+        let dimc = egui::Color32::from_rgb(th.dim[0], th.dim[1], th.dim[2]);
+        let size = self.settings.font;
+        let ls = self.settings.line_spacing;
+        let ps = self.settings.para_spacing;
+        let mg = self.settings.margin;
+        let area_h = (ui.available_height() - 96.0).max(320.0);
+        egui::Frame::new()
+            .fill(bg)
+            .rounding(egui::Rounding::same(12))
+            .inner_margin(egui::Margin::symmetric(4, 4))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("content")
+                    .auto_shrink([false, false])
+                    .max_height(area_h)
+                    .show(ui, |ui| {
+                        ui.add_space(mg * 0.6);
+                        let avail = ui.available_width();
+                        let col = self
+                            .settings
+                            .column_width
+                            .min((avail - mg * 2.0).max(320.0))
+                            .max(320.0);
+                        let pad = mg + ((avail - mg * 2.0 - col) / 2.0).max(0.0);
+                        let text = self.reader_content.clone();
+                        ui.horizontal(|ui| {
+                            ui.add_space(pad);
+                            ui.vertical(|ui| {
+                                ui.set_max_width(col);
+                                if text.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new("正在加载正文…（若一直为空，从上方目录点一章）")
+                                            .color(dimc),
+                                    );
+                                } else if mode_page {
+                                    let cap = self.settings.page_capacity(avail, area_h - mg);
+                                    let mut pages: Vec<String> = Vec::new();
+                                    let mut cur = String::new();
+                                    for para in text.split('\n') {
+                                        let para = para.trim();
+                                        if para.is_empty() {
+                                            continue;
+                                        }
+                                        if cur.chars().count() + para.chars().count() + 1 > cap
+                                            && !cur.is_empty()
+                                        {
+                                            pages.push(std::mem::take(&mut cur));
+                                        }
+                                        if !cur.is_empty() {
+                                            cur.push('\n');
+                                        }
+                                        cur.push_str(para);
+                                    }
+                                    if !cur.is_empty() {
+                                        pages.push(cur);
+                                    }
+                                    if pages.is_empty() {
+                                        pages.push(String::new());
+                                    }
+                                    if self.reader_page >= pages.len() {
+                                        self.reader_page = pages.len() - 1;
+                                    }
+                                    self.reader_pages = pages.len();
+                                    ui.label(
+                                        egui::RichText::new(&pages[self.reader_page])
+                                            .size(size)
+                                            .line_height(Some(size * ls))
+                                            .color(fg),
+                                    );
+                                } else {
+                                    for para in text.split('\n') {
+                                        let para = para.trim();
+                                        if para.is_empty() {
+                                            continue;
+                                        }
+                                        ui.label(
+                                            egui::RichText::new(para)
+                                                .size(size)
+                                                .line_height(Some(size * ls))
+                                                .color(fg),
+                                        );
+                                        ui.add_space(ps);
+                                    }
                                 }
                             });
-                        }
+                        });
+                        ui.add_space(mg * 0.6);
                     });
-                });
-                ui.add_space(16.0);
             });
+        let ci = self.reader_index;
+        let ct = self.reader_chapters.len().max(1);
+        let page_frac = if mode_page && self.reader_pages > 0 {
+            self.reader_page as f32 / self.reader_pages as f32
+        } else {
+            0.0
+        };
+        let overall = ((ci as f32 + page_frac) / ct as f32).clamp(0.0, 1.0);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if mode_page {
+                if ui.add(ghost_btn("‹ 上一页")).clicked() && self.reader_page > 0 {
+                    self.reader_page -= 1;
+                }
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{}/{} 页",
+                        self.reader_page + 1,
+                        self.reader_pages.max(1)
+                    ))
+                    .size(12.5)
+                    .weak(),
+                );
+                if ui
+                    .add(ghost_btn("下一页 ›"))
+                    .clicked()
+                    && self.reader_page + 1 < self.reader_pages
+                {
+                    self.reader_page += 1;
+                }
+                if ui
+                    .add(ghost_btn("下一章 ›"))
+                    .clicked()
+                    && self.reader_page + 1 >= self.reader_pages
+                    && self.reader_index + 1 < self.reader_chapters.len()
+                {
+                    self.reader_index += 1;
+                    self.reader_page = 0;
+                    self.fetch_content();
+                }
+            }
+            ui.add_space(12.0);
+            ui.add(
+                egui::ProgressBar::new(overall)
+                    .text(format!("{}%", (overall * 100.0) as i32))
+                    .desired_width(360.0),
+            );
+            ui.label(egui::RichText::new(format!("{}/{} 章", ci + 1, ct)).size(12.5).weak());
+            if self.reader_index + 1 >= self.reader_chapters.len() {
+                ui.label(egui::RichText::new("已是最新章，去追更～").size(12.5).weak());
+            }
+        });
     }
-
-    // ---------------------------------------------------------------- 动作
-
     fn do_explore(&mut self) {
         let Some(client) = self.client(self.explore_source) else {
             self.toast = "书源不存在".to_string();
@@ -1054,6 +1463,13 @@ impl App {
 
     fn open_book(&mut self, url: &str, b: &BookInfo) {
         self.view = View::Reader;
+        self.reader_page = 0;
+        self.reader_pages = 0;
+        self.last_read = Some(url.to_string());
+        let _ = self.store.put_raw(KV, "last_read", url);
+        if let Some((i, _)) = self.progress_map.get(url).copied() {
+            self.reader_index = i;
+        }
         self.reader_book = Some(b.clone());
         self.reader_error.clear();
         // 恢复进度
@@ -1097,6 +1513,8 @@ impl App {
             self.reader_error = "找不到对应书源".to_string();
             return;
         };
+        self.reader_page = 0;
+        self.reader_pages = 0;
         self.toast = format!("正在加载《{}》…", chapter.title);
         let url = chapter.url.clone();
         self.spawn(move |tx| {
@@ -1159,7 +1577,12 @@ impl App {
                     .get(self.reader_index)
                     .map(|c| c.title.clone())
                     .unwrap_or_default(),
+                total: self.reader_chapters.len(),
             };
+            self.progress_map
+                .insert(b.book_url.clone(), (self.reader_index, self.reader_chapters.len()));
+            let _ = self.store.put_raw(KV, "last_read", &b.book_url);
+            self.last_read = Some(b.book_url.clone());
             let _ = self.store.put_json(PROGRESS, &b.book_url, &p);
         }
     }
@@ -1213,6 +1636,8 @@ impl App {
 pub struct Progress {
     pub index: usize,
     pub title: String,
+    #[serde(default)]
+    pub total: usize,
 }
 
 /// UI 层临时桥：BookInfo 的来源域匹配辅助
@@ -1309,5 +1734,340 @@ fn apply_backdrop(cc: &eframe::CreationContext<'_>) {
                 );
             }
         }
+    }
+}
+
+impl App {
+    // ---------------------------------------------------------------- 主题/进度（v0.4.0，参照 Fushi）
+
+    pub fn load_settings(store: &Store) -> ReaderSettings {
+        store
+            .get_raw(KV, "reader_settings")
+            .ok()
+            .flatten()
+            .and_then(|j| serde_json::from_str::<ReaderSettings>(&j).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_settings(&mut self) {
+        if let Ok(json) = serde_json::to_string(&self.settings) {
+            let _ = self.store.put_raw(KV, "reader_settings", &json);
+        }
+        self.settings.font = self.settings.font.clamp(12.0, 44.0);
+    }
+
+    pub fn reload_progress(&mut self) {
+        self.progress_map.clear();
+        for (k, v) in self.store.entries(PROGRESS).unwrap_or_default() {
+            if let Ok(p) = serde_json::from_str::<Progress>(&v) {
+                let total = if p.total == 0 { p.index + 1 } else { p.total };
+                self.progress_map.insert(k, (p.index, total));
+            }
+        }
+        if self.last_read.is_none() {
+            self.last_read = self.store.get_raw(KV, "last_read").ok().flatten();
+        }
+    }
+
+    pub fn last_read_book(&self) -> Option<(String, BookInfo)> {
+        let last = self.last_read.as_ref()?;
+        self.shelf.iter().find(|(k, _)| k == last).cloned()
+    }
+
+    pub fn draw_home(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(12.0);
+        ui.label(egui::RichText::new("阅读 legado").size(30.0).strong());
+        ui.label(egui::RichText::new("书源检索 · 桌面阅读 · Rust 引擎").size(14.0).weak());
+        ui.add_space(18.0);
+        let stat_sources = self.sources.len();
+        let stat_shelf = self.shelf.len();
+        let stat_rules = self.rules.iter().filter(|r| r.enabled).count();
+        let stat_rss = self.rss_sources.len();
+        ui.horizontal(|ui| {
+            for (num, label) in [
+                (stat_sources, "书源"),
+                (stat_shelf, "书架"),
+                (stat_rules, "净化规则"),
+                (stat_rss, "订阅源"),
+            ] {
+                card(ui, |ui| {
+                    ui.set_min_width(118.0);
+                    ui.label(
+                        egui::RichText::new(num.to_string())
+                            .size(24.0)
+                            .strong()
+                            .color(egui::Color32::from_rgb(126, 164, 255)),
+                    );
+                    ui.label(egui::RichText::new(label).size(12.5).weak());
+                });
+                ui.add_space(2.0);
+            }
+        });
+        ui.add_space(20.0);
+        self.reload_progress();
+        let cont = self.last_read_book();
+        if let Some((url, b)) = cont {
+            let pct = self
+                .progress_map
+                .get(&url)
+                .map(|(i, t)| if *t > 0 { *i as f32 / *t as f32 } else { 0.0 })
+                .unwrap_or(0.0)
+                .min(1.0);
+            let sub = self
+                .progress_map
+                .get(&url)
+                .map(|(i, t)| format!("第 {} / {} 章", i + 1, t))
+                .unwrap_or_else(|| "尚未开始".to_string());
+            card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if let Some(t) = self.cover(ui.ctx(), &b.cover_url) {
+                        ui.add(
+                            egui::Image::from_texture(&t)
+                                .max_size(egui::vec2(68.0, 92.0))
+                                .rounding(egui::Rounding::same(6)),
+                        );
+                    }
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("继续阅读").size(12.5).weak());
+                        ui.label(egui::RichText::new(&b.name).size(19.0).strong());
+                        ui.label(egui::RichText::new(sub).size(12.5).weak());
+                        ui.add(
+                            egui::ProgressBar::new(pct)
+                                .text(format!("{}%", (pct * 100.0) as i32))
+                                .desired_width(360.0),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(action_btn("继续读 →")).clicked() {
+                            self.open_book(&url.clone(), &b);
+                        }
+                    });
+                });
+            });
+            ui.add_space(20.0);
+        }
+        ui.label(egui::RichText::new("入口").size(16.0).strong());
+        ui.add_space(8.0);
+        let mut home_jump: Option<View> = None;
+        ui.columns(4, |cols| {
+            let mods: [(&str, &str, &str, View); 4] = [
+                ("发", "发现", "分类浏览在线源", View::Explore),
+                ("搜", "搜索", "全源并发检索", View::Search),
+                ("订", "订阅", "RSS 源与文章", View::Rss),
+                ("源", "书源", "导入与启用管理", View::Sources),
+            ];
+            for (i, (letter, title, desc, view)) in mods.into_iter().enumerate() {
+                let u = &mut cols[i];
+                let resp = egui::Frame::group(u.style())
+                    .fill(card_color())
+                    .stroke(egui::Stroke::NONE)
+                    .rounding(egui::Rounding::same(14))
+                    .inner_margin(egui::Margin::symmetric(16, 14))
+                    .show(u, |ui| {
+                        ui.set_min_height(104.0);
+                        ui.label(
+                            egui::RichText::new(letter)
+                                .size(28.0)
+                                .strong()
+                                .color(egui::Color32::from_rgb(126, 164, 255)),
+                        );
+                        ui.label(egui::RichText::new(title).size(17.0).strong());
+                        ui.label(egui::RichText::new(desc).size(12.5).weak());
+                    });
+                let hit = u.interact(resp.response.rect, egui::Id::new(("mod", i)), egui::Sense::click());
+                if hit.clicked() {
+                    home_jump = Some(view);
+                }
+            }
+        });
+        if let Some(v) = home_jump {
+            self.view = v;
+        }
+    }
+
+    pub fn draw_settings(&mut self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new("设置").size(22.0).strong());
+        ui.add_space(10.0);
+        let changed = card(ui, |ui| {
+            ui.label(egui::RichText::new("阅读").size(16.0).strong());
+            ui.add_space(4.0);
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                ui.label("主题");
+                for t in crate::theme::THEMES {
+                    if ui.selectable_label(self.settings.theme == t.name, t.name).clicked() {
+                        self.settings.theme = t.name.to_string();
+                        changed = true;
+                    }
+                }
+                if ui.checkbox(&mut self.settings.follow_time, "跟随时间(19–6 点夜色)").changed() {
+                    changed = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("模式");
+                for m in ["滚动", "翻页"] {
+                    if ui.selectable_label(self.settings.mode == m, m).clicked() {
+                        self.settings.mode = m.to_string();
+                        changed = true;
+                    }
+                }
+            });
+            if ui
+                .add(egui::Slider::new(&mut self.settings.font, 14.0..=36.0).text("字号").step_by(0.5))
+                .changed()
+            {
+                changed = true;
+            }
+            if ui
+                .add(egui::Slider::new(&mut self.settings.line_spacing, 1.2..=2.6).text("行距"))
+                .changed()
+            {
+                changed = true;
+            }
+            if ui
+                .add(egui::Slider::new(&mut self.settings.para_spacing, 0.0..=24.0).text("段距"))
+                .changed()
+            {
+                changed = true;
+            }
+            if ui
+                .add(egui::Slider::new(&mut self.settings.margin, 8.0..=96.0).text("页边距"))
+                .changed()
+            {
+                changed = true;
+            }
+            if ui
+                .add(
+                    egui::Slider::new(&mut self.settings.column_width, 420.0..=1200.0)
+                        .text("栏宽")
+                        .step_by(10.0),
+                )
+                .changed()
+            {
+                changed = true;
+            }
+            ui.separator();
+            ui.label(egui::RichText::new("缓存与书架").size(16.0).strong());
+            if ui
+                .add(egui::Slider::new(&mut self.settings.cache_ahead, 1..=100).text("向后缓存章数"))
+                .changed()
+            {
+                changed = true;
+            }
+            if ui.checkbox(&mut self.settings.shelf_grid, "书架使用封面墙").changed() {
+                changed = true;
+            }
+            changed
+        });
+        if changed {
+            self.save_settings();
+        }
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "数据目录：{}（单文件，可整体备份）",
+                self.store.path.display()
+            ))
+            .size(12.5)
+            .weak(),
+        );
+    }
+
+    pub fn draw_typography_panel(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed = false;
+        if ui
+            .add(egui::Slider::new(&mut self.settings.font, 14.0..=36.0).text("字号").step_by(0.5))
+            .changed()
+        {
+            changed = true;
+        }
+        if ui
+            .add(egui::Slider::new(&mut self.settings.line_spacing, 1.2..=2.6).text("行距"))
+            .changed()
+        {
+            changed = true;
+        }
+        if ui
+            .add(egui::Slider::new(&mut self.settings.para_spacing, 0.0..=24.0).text("段距"))
+            .changed()
+        {
+            changed = true;
+        }
+        if ui
+            .add(egui::Slider::new(&mut self.settings.margin, 8.0..=96.0).text("页边距"))
+            .changed()
+        {
+            changed = true;
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("主题");
+            for t in crate::theme::THEMES {
+                if ui.selectable_label(self.settings.theme == t.name, t.name).clicked() {
+                    self.settings.theme = t.name.to_string();
+                    changed = true;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("模式");
+            for m in ["滚动", "翻页"] {
+                if ui.selectable_label(self.settings.mode == m, m).clicked() {
+                    self.settings.mode = m.to_string();
+                    changed = true;
+                }
+            }
+        });
+        changed
+    }
+
+    /// 向后批量缓存（跳过 UI 线程，落库经事件回主线程做）
+    pub fn cache_ahead(&mut self) {
+        let rb = self.reader_book.clone();
+        let client = match rb.as_ref().and_then(|b| self.matching_client(b)) {
+            Some(c) => c,
+            None => {
+                self.toast = "找不到对应书源".to_string();
+                return;
+            }
+        };
+        let chapters: Vec<Chapter> = self
+            .reader_chapters
+            .iter()
+            .skip(self.reader_index)
+            .take(self.settings.cache_ahead)
+            .cloned()
+            .collect();
+        if chapters.is_empty() {
+            self.toast = "没有可缓存的章节".to_string();
+            return;
+        }
+        let total = chapters.len();
+        self.cache_task = Some((0, total, chapters[0].title.clone()));
+        self.stop_flag.store(false, Ordering::Relaxed);
+        let tx = self.tx.clone();
+        let stop = self.stop_flag.clone();
+        std::thread::spawn(move || {
+            let mut done = 0usize;
+            for c in &chapters {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let _ = tx.send(UiEvent::CacheProgress {
+                    done,
+                    total,
+                    title: c.title.clone(),
+                });
+                if let Ok(content) = client.content(&c.url, 6) {
+                    let _ = tx.send(UiEvent::CachePut {
+                        url: c.url.clone(),
+                        body: content.body,
+                    });
+                }
+                done += 1;
+            }
+            let _ = tx.send(UiEvent::CacheDone { count: done, total });
+        });
     }
 }
