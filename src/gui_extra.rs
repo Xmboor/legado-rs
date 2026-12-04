@@ -52,7 +52,14 @@ impl App {
                     .desired_width(380.0),
             );
             if ui.add(crate::gui::ghost_btn("导入文件")).clicked() {
-                self.do_rss_import_file();
+                if let Some(p) = crate::gui::pick_file_json() {
+                    self.rss_import_path = p.to_string_lossy().to_string();
+                    self.do_rss_import_file();
+                } else if !self.rss_import_path.trim().is_empty() {
+                    self.do_rss_import_file();
+                } else {
+                    self.toast = "未选择文件".to_string();
+                }
             }
             if ui.add(crate::gui::ghost_btn("导入链接")).clicked() {
                 self.do_rss_import_url();
@@ -76,6 +83,14 @@ impl App {
             ui.separator();
             ui.label(format!("{} 个订阅源", self.rss_sources.len()));
         });
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new("粘贴 JSON 后点「粘贴导入」").size(12.5).weak());
+        ui.add(
+            egui::TextEdit::multiline(&mut self.rss_paste)
+                .hint_text("在此粘贴订阅源 JSON")
+                .desired_rows(3)
+                .desired_width(f32::INFINITY),
+        );
         ui.add_space(6.0);
         // 源列表 + 开关
         let list = self.rss_sources.clone();
@@ -118,7 +133,7 @@ impl App {
             if !entries.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     for (i, (title, url)) in entries.iter().enumerate() {
-                        if ui.small_button(title).clicked() {
+                        if crate::gui::chip(ui, title, self.rss_cat == i) {
                             self.rss_cat = i;
                             self.load_rss_articles(url, 1);
                         }
@@ -369,6 +384,11 @@ impl App {
                     .hint_text("规则 JSON 路径")
                     .desired_width(380.0),
             );
+            if ui.add(crate::gui::ghost_btn("选择文件…")).clicked() {
+                if let Some(p) = crate::gui::pick_file_json() {
+                    self.rules_path = p.to_string_lossy().to_string();
+                }
+            }
             if ui.add(crate::gui::action_btn("导入")).clicked() {
                 let p = self.rules_path.trim().to_string();
                 match std::fs::read_to_string(&p) {

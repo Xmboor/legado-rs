@@ -217,7 +217,7 @@ impl App {
             tx,
             busy: Arc::new(AtomicBool::new(false)),
             stop_flag: Arc::new(AtomicBool::new(false)),
-            view: View::Shelf,
+            view: View::Home,
             explore_source: 0,
             explore_cat: 0,
             explore_page: 1,
@@ -268,6 +268,9 @@ impl App {
         app.reload_rules();
         app.reload_rss();
         let mut app = app.reload_shelf();
+        if let Ok(a) = std::env::var("LEGADO_APPEARANCE") {
+            app.settings.appearance = a;
+        }
         let sys_dark = cc
             .egui_ctx
             .system_theme()
@@ -402,9 +405,92 @@ pub(crate) fn stat_color() -> egui::Color32 {
     accent()
 }
 
+/// 原生文件选择框（PowerShell WinForms，零依赖；非 Windows 返回 None）
+pub(crate) fn pick_file_json() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        let cmd = "Add-Type -AssemblyName System.Windows.Forms;                    $d = New-Object System.Windows.Forms.OpenFileDialog;                    $d.Title = '选择书源/规则 JSON 文件';                    $d.Filter = 'JSON 文件|*.json|文本文件|*.txt|所有文件|*.*';                    if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $d.FileName }";
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-Command", cmd])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if text.is_empty() {
+            None
+        } else {
+            Some(std::path::PathBuf::from(text))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// 霓虹胶囊：选中=实色+光晕，未选=悬停淡亮。右侧所有可选项统一用它。
+pub(crate) fn chip(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
+    let mc = accent();
+    let w = label.chars().count() as f32 * 15.5 + 30.0;
+    let (rect, resp) = ui.allocate_at_least(
+        egui::vec2(w.max(56.0), 32.0),
+        egui::Sense::click(),
+    );
+    let p = ui.painter_at(rect.expand(6.0));
+    let dark = pal().dark;
+    if selected {
+        p.rect_filled(
+            rect.expand(if dark { 3.0 } else { 2.0 }),
+            egui::Rounding::same(13),
+            mc.gamma_multiply(if dark { 0.34 } else { 0.20 }),
+        );
+        p.rect_filled(rect, egui::Rounding::same(11), mc);
+        let (r, g, b) = (mc.r(), mc.g(), mc.b());
+        let lum = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
+        let fg = if lum > 165.0 {
+            egui::Color32::from_rgb(18, 20, 26)
+        } else {
+            egui::Color32::WHITE
+        };
+        p.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::new(15.0, egui::FontFamily::Proportional),
+            fg,
+        );
+    } else {
+        if resp.hovered() {
+            p.rect_filled(
+                rect,
+                egui::Rounding::same(11),
+                mc.gamma_multiply(if dark { 0.20 } else { 0.13 }),
+            );
+        }
+        p.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::new(15.0, egui::FontFamily::Proportional),
+            ui.visuals().text_color().gamma_multiply(if resp.hovered() { 1.0 } else { 0.85 }),
+        );
+    }
+    resp.clicked()
+}
+
+/// 列表标题按钮的文字色：跟随 visuals 正文色
+pub(crate) fn accent_text_hint() -> egui::Color32 {
+    // Button 构造期拿不到 ui，用 DARK_MODE 直接推
+    if DARK_MODE.load(std::sync::atomic::Ordering::Relaxed) == 1 {
+        egui::Color32::from_gray(215)
+    } else {
+        egui::Color32::from_gray(45)
+    }
+}
+
 /// 带霓虹下划线的小节标题
 pub(crate) fn titled(ui: &mut egui::Ui, text: &str) {
-    let resp = ui.label(egui::RichText::new(text).size(23.0).strong());
+    let ink = ui.visuals().text_color();
+    let resp = ui.label(egui::RichText::new(text).size(23.0).strong().color(ink));
     let r = resp.rect;
     ui.painter().rect_filled(
         egui::Rect::from_min_size(
@@ -467,7 +553,7 @@ pub(crate) fn ghost_btn(text: &str) -> egui::Button<'_> {
 
 /// 无边框标题按钮（整行点按的手感）
 pub(crate) fn title_btn(text: &str) -> egui::Button<'_> {
-    egui::Button::new(egui::RichText::new(text).size(16.0).strong())
+    egui::Button::new(egui::RichText::new(text).size(16.0).strong().color(accent_text_hint()))
         .fill(egui::Color32::TRANSPARENT)
         .stroke(egui::Stroke::NONE)
         .min_size(egui::vec2(0.0, 26.0))
@@ -651,7 +737,8 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_min_width(174.0);
                 ui.add_space(10.0);
-                ui.label(egui::RichText::new("阅读 legado").size(24.0).strong());
+                let ink0 = ui.visuals().text_color();
+                ui.label(egui::RichText::new("阅读 legado").size(24.0).strong().color(ink0));
                 ui.label(egui::RichText::new("Rust 引擎 · 桌面阅读").size(12.5).weak());
                 ui.add_space(18.0);
                 let items: [(View, &str); 9] = [
@@ -678,15 +765,20 @@ impl App {
                     let p = ui.painter();
                     if sel {
                         // 选中：外圈光晕 + 实色胶囊 + 左侧亮条（音游选档的感觉）
+                        let halo = if pal().dark {
+                            (0.18, 0.42)
+                        } else {
+                            (0.10, 0.26)
+                        };
                         p.rect_filled(
-                            rect.expand(5.0),
-                            egui::Rounding::same(17),
-                            mc.gamma_multiply(0.10),
+                            rect.expand(if pal().dark { 6.5 } else { 5.0 }),
+                            egui::Rounding::same(18),
+                            mc.gamma_multiply(halo.0),
                         );
                         p.rect_filled(
-                            rect.expand(2.5),
+                            rect.expand(3.0),
                             egui::Rounding::same(15),
-                            mc.gamma_multiply(0.26),
+                            mc.gamma_multiply(halo.1),
                         );
                         p.rect_filled(rect, egui::Rounding::same(12), mc);
                         p.rect_filled(
@@ -812,7 +904,7 @@ impl App {
         }
         ui.horizontal(|ui| {
             for g in &groups {
-                if ui.selectable_label(&self.shelf_group == g, g).clicked() {
+                if chip(ui, g, &self.shelf_group == g) {
                     self.shelf_group = g.clone();
                 }
             }
@@ -1164,6 +1256,12 @@ impl App {
                     .hint_text("书源 JSON 文件路径（可多个，用 ; 分隔）")
                     .desired_width(420.0),
             );
+            if ui.add(ghost_btn("选择文件…")).clicked() {
+                if let Some(p) = pick_file_json() {
+                    self.import_path = p.to_string_lossy().to_string();
+                    self.do_import();
+                }
+            }
             if ui.add(action_btn("导入")).clicked() {
                 self.do_import();
             }
@@ -1373,10 +1471,20 @@ impl App {
                 .get(self.reader_index)
                 .map(|c| c.title.clone())
                 .unwrap_or_else(|| "—".to_string());
-            ui.label(
-                egui::RichText::new(format!("第 {} 章 · {}", self.reader_index + 1, cur))
-                    .size(14.0)
-                    .weak(),
+            let (crect, _) = ui.allocate_at_least(egui::vec2(260.0, 30.0), egui::Sense::hover());
+            let mc = accent();
+            ui.painter_at(crect.expand(4.0)).rect_stroke(
+                crect,
+                egui::Rounding::same(10),
+                egui::Stroke::new(1.4, mc.gamma_multiply(0.75)),
+                egui::StrokeKind::Outside,
+            );
+            ui.painter_at(crect.expand(4.0)).text(
+                crect.min + egui::vec2(12.0, crect.height() / 2.0 + 1.0),
+                egui::Align2::LEFT_CENTER,
+                format!("第 {} 章 · {}", self.reader_index + 1, cur),
+                egui::FontId::new(14.5, egui::FontFamily::Proportional),
+                mc.gamma_multiply(0.95),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some((done, total, title)) = self.cache_task.clone() {
@@ -1911,8 +2019,32 @@ fn apply_backdrop(cc: &eframe::CreationContext<'_>, hwnd: Option<std::num::NonZe
         );
         s.visuals.faint_bg_color =
             egui::Color32::from_rgba_unmultiplied(p.faint[0], p.faint[1], p.faint[2], p.faint[3]);
+        // 文字亮度层级（夜间大幅调亮，白天压深）
+        let ink_main = if p.dark { 232u8 } else { 36u8 };
+        let ink_dim = if p.dark { 196u8 } else { 82u8 };
+        s.visuals.widgets.noninteractive.fg_stroke =
+            egui::Stroke::new(1.0, egui::Color32::from_gray(ink_main));
+        s.visuals.widgets.inactive.fg_stroke =
+            egui::Stroke::new(1.0, egui::Color32::from_gray(ink_main));
+        s.visuals.widgets.hovered.fg_stroke =
+            egui::Stroke::new(1.0, egui::Color32::from_gray(245));
+        s.visuals.widgets.active.fg_stroke =
+            egui::Stroke::new(1.0, egui::Color32::from_gray(250));
+        s.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(
+            1.0,
+            egui::Color32::from_gray(if p.dark { 52 } else { 205 }),
+        );
+        s.visuals.faint_bg_color =
+            egui::Color32::from_rgba_unmultiplied(p.faint[0], p.faint[1], p.faint[2], p.faint[3]);
+        s.visuals.extreme_bg_color = egui::Color32::from_rgba_unmultiplied(
+            p.extreme[0],
+            p.extreme[1],
+            p.extreme[2],
+            p.extreme[3],
+        );
         s.visuals.selection.bg_fill = accent().gamma_multiply(0.45);
         s.visuals.selection.stroke = egui::Stroke::new(1.2, accent());
+        let _ = ink_dim;
         s.visuals.widgets.inactive.bg_fill =
             egui::Color32::from_rgba_unmultiplied(p.inactive[0], p.inactive[1], p.inactive[2], p.inactive[3]);
         s.visuals.widgets.hovered.bg_fill =
@@ -1990,8 +2122,32 @@ pub fn apply_appearance(ctx: &egui::Context, dark: bool, hwnd: Option<std::num::
         );
         s.visuals.faint_bg_color =
             egui::Color32::from_rgba_unmultiplied(p.faint[0], p.faint[1], p.faint[2], p.faint[3]);
+        // 文字亮度层级（夜间大幅调亮，白天压深）
+        let ink_main = if p.dark { 232u8 } else { 36u8 };
+        let ink_dim = if p.dark { 196u8 } else { 82u8 };
+        s.visuals.widgets.noninteractive.fg_stroke =
+            egui::Stroke::new(1.0, egui::Color32::from_gray(ink_main));
+        s.visuals.widgets.inactive.fg_stroke =
+            egui::Stroke::new(1.0, egui::Color32::from_gray(ink_main));
+        s.visuals.widgets.hovered.fg_stroke =
+            egui::Stroke::new(1.0, egui::Color32::from_gray(245));
+        s.visuals.widgets.active.fg_stroke =
+            egui::Stroke::new(1.0, egui::Color32::from_gray(250));
+        s.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(
+            1.0,
+            egui::Color32::from_gray(if p.dark { 52 } else { 205 }),
+        );
+        s.visuals.faint_bg_color =
+            egui::Color32::from_rgba_unmultiplied(p.faint[0], p.faint[1], p.faint[2], p.faint[3]);
+        s.visuals.extreme_bg_color = egui::Color32::from_rgba_unmultiplied(
+            p.extreme[0],
+            p.extreme[1],
+            p.extreme[2],
+            p.extreme[3],
+        );
         s.visuals.selection.bg_fill = accent().gamma_multiply(0.45);
         s.visuals.selection.stroke = egui::Stroke::new(1.2, accent());
+        let _ = ink_dim;
         s.visuals.widgets.inactive.weak_bg_fill =
             egui::Color32::from_rgba_unmultiplied(p.inactive[0], p.inactive[1], p.inactive[2], p.inactive[3]);
         s.visuals.widgets.inactive.bg_fill =
@@ -2056,7 +2212,8 @@ impl App {
 
     pub fn draw_home(&mut self, ui: &mut egui::Ui) {
         ui.add_space(12.0);
-        ui.label(egui::RichText::new("阅读 legado").size(30.0).strong());
+        let ink1 = ui.visuals().text_color();
+        ui.label(egui::RichText::new("阅读 legado").size(30.0).strong().color(ink1));
         ui.label(egui::RichText::new("书源检索 · 桌面阅读 · Rust 引擎").size(14.0).weak());
         ui.add_space(18.0);
         let stat_sources = self.sources.len();
@@ -2109,7 +2266,8 @@ impl App {
                     }
                     ui.vertical(|ui| {
                         ui.label(egui::RichText::new("继续阅读").size(12.5).weak());
-                        ui.label(egui::RichText::new(&b.name).size(19.0).strong());
+                        let ink3 = ui.visuals().text_color();
+                        ui.label(egui::RichText::new(&b.name).size(19.0).strong().color(ink3));
                         ui.label(egui::RichText::new(sub).size(12.5).weak());
                         ui.add(
                             egui::ProgressBar::new(pct)
@@ -2138,9 +2296,10 @@ impl App {
             ];
             for (i, (letter, title, desc, view)) in mods.into_iter().enumerate() {
                 let u = &mut cols[i];
+                let mc = module_color(view);
                 let resp = egui::Frame::group(u.style())
                     .fill(card_color())
-                    .stroke(egui::Stroke::NONE)
+                    .stroke(egui::Stroke::new(1.2, mc.gamma_multiply(0.45)))
                     .rounding(egui::Rounding::same(14))
                     .inner_margin(egui::Margin::symmetric(16, 14))
                     .show(u, |ui| {
@@ -2149,9 +2308,10 @@ impl App {
                             egui::RichText::new(letter)
                                 .size(28.0)
                                 .strong()
-                                .color(stat_color()),
+                                .color(mc),
                         );
-                        ui.label(egui::RichText::new(title).size(17.0).strong());
+                        let ink2 = ui.visuals().text_color();
+                        ui.label(egui::RichText::new(title).size(17.0).strong().color(ink2));
                         ui.label(egui::RichText::new(desc).size(12.5).weak());
                     });
                 let hit = u.interact(resp.response.rect, egui::Id::new(("mod", i)), egui::Sense::click());
@@ -2176,7 +2336,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label("模式");
                 for a in crate::theme::APPEARANCES {
-                    if ui.selectable_label(self.settings.appearance == *a, *a).clicked() {
+                    if chip(ui, a, self.settings.appearance == *a) {
                         self.settings.appearance = a.to_string();
                     }
                 }
@@ -2204,7 +2364,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label("模式");
                 for m in ["滚动", "翻页"] {
-                    if ui.selectable_label(self.settings.mode == m, m).clicked() {
+                    if chip(ui, m, self.settings.mode == m) {
                         self.settings.mode = m.to_string();
                         changed = true;
                     }
@@ -2301,7 +2461,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label("主题");
             for t in crate::theme::THEMES {
-                if ui.selectable_label(self.settings.theme == t.name, t.name).clicked() {
+                if chip(ui, t.name, self.settings.theme == t.name) {
                     self.settings.theme = t.name.to_string();
                     changed = true;
                 }
@@ -2310,7 +2470,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label("模式");
             for m in ["滚动", "翻页"] {
-                if ui.selectable_label(self.settings.mode == m, m).clicked() {
+                if chip(ui, m, self.settings.mode == m) {
                     self.settings.mode = m.to_string();
                     changed = true;
                 }
