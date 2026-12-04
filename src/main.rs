@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 //! legado-rs 命令行 —— 先把引擎跑起来，GUI 直接复用同一套库。
 //!
 //! 用法：
@@ -252,6 +254,11 @@ fn cmd_search(key: &str) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // GUI 子系统下（release 无黑框），CLI 子命令要动态附着到启动它的终端才能有输出；
+    // 被重定向（管道）时标准句柄不会被 AttachConsole 改动，自动化调用不受影响
+    if !args.is_empty() {
+        attach_console();
+    }
     // 无参数 = 图形界面；带子命令 = 命令行（便于脚本与调试）
     #[cfg(feature = "gui")]
     if args.is_empty() {
@@ -286,3 +293,19 @@ fn main() {
 }
 
 static SHELF_CACHE: Mutex<Vec<BookInfo>> = Mutex::new(Vec::new());
+
+#[cfg(windows)]
+fn attach_console() {
+    use windows_sys::Win32::System::Console::{AllocConsole, AttachConsole, ATTACH_PARENT_PROCESS};
+    unsafe {
+        // 交互终端启动：句柄无效，AttachConsole 会补上控制台句柄；
+        // 管道重定向启动：句柄有效，保持原样（输出照常进管道）
+        unsafe { AttachConsole(ATTACH_PARENT_PROCESS); }
+        if std::env::var("LEGADO_ALLOC_CONSOLE").is_ok() {
+            unsafe { AllocConsole(); }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_console() {}

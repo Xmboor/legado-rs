@@ -139,6 +139,7 @@ fn find_cjk_font() -> Option<PathBuf> {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        apply_backdrop(cc);
         let mut fonts = egui::FontDefinitions::default();
         let mut font_note = String::new();
         if let Some(path) = find_cjk_font() {
@@ -1061,7 +1062,8 @@ pub fn run() -> Result<(), eframe::Error> {
         viewport: egui::ViewportBuilder::default()
             .with_title("legado 阅读 · Rust 引擎")
             .with_inner_size([1180.0, 780.0])
-            .with_min_inner_size([880.0, 600.0]),
+            .with_min_inner_size([880.0, 600.0])
+            .with_transparent(true),
         ..Default::default()
     };
     eframe::run_native(
@@ -1069,4 +1071,39 @@ pub fn run() -> Result<(), eframe::Error> {
         options,
         Box::new(|cc| Ok(Box::new(App::new(cc)) as Box<dyn eframe::App>)),
     )
+}
+
+/// 毛玻璃/acrylic 背景：Win10/11 的 DWM 模糊，egui 底色配半透明才透得出来。
+/// 不支持的系统自动退级：acrylic → mica → 无效果（普通不透明窗口）。
+fn apply_backdrop(cc: &eframe::CreationContext<'_>) {
+    // 1) 半透明底色：clear_color 默认就是 rgba(...,180)，这里再把面板调透
+    cc.egui_ctx.style_mut(|s| {
+        s.visuals.panel_fill = egui::Color32::from_rgba_unmultiplied(20, 22, 26, 150);
+        s.visuals.window_fill = egui::Color32::from_rgba_unmultiplied(20, 22, 26, 150);
+        s.visuals.extreme_bg_color = egui::Color32::from_rgba_unmultiplied(12, 14, 18, 170);
+        s.visuals.faint_bg_color = egui::Color32::from_rgba_unmultiplied(30, 32, 36, 140);
+    });
+    // 2) DWM 背景
+    match window_vibrancy::apply_acrylic(cc, None) {
+        Ok(()) => {}
+        Err(_) => {
+            let _ = window_vibrancy::apply_mica(cc, None);
+        }
+    }
+    // 3) 深色标题栏（DWMWA_USE_IMMERSIVE_DARK_MODE = 20）
+    use raw_window_handle::HasWindowHandle;
+    if let Ok(h) = cc.window_handle() {
+        if let raw_window_handle::RawWindowHandle::Win32(w) = h.as_raw() {
+            let hwnd = w.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+            let dark: i32 = 1; // BOOL
+            unsafe {
+                windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                    hwnd,
+                    20,
+                    &dark as *const _ as *const core::ffi::c_void,
+                    4,
+                );
+            }
+        }
+    }
 }
