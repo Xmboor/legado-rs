@@ -55,6 +55,10 @@ pub enum UiEvent {
         cleaned: usize,
     },
     RssImportText(String),
+    DavTested(Result<usize, String>),
+    DavUploaded(Result<String, String>),
+    DavFetched(Result<String, String>),
+    DavListed(Result<Vec<crate::webdav::DavEntry>, String>),
     CacheProgress {
         done: usize,
         total: usize,
@@ -145,6 +149,12 @@ pub struct App {
     // 外观模式
     pub applied_dark: Option<bool>,
     pub hwnd: Option<std::num::NonZeroIsize>,
+    // WebDAV
+    pub dav_cfg: crate::webdav::WebDavConfig,
+    pub dav_backups: Vec<crate::webdav::DavEntry>,
+    pub dav_status: String,
+    // 字体基线（叠加用户字体用）
+    pub base_fonts: egui::FontDefinitions,
     pub rules_path: String,
     // 封面图
     pub covers: HashMap<String, egui::TextureHandle>,
@@ -194,7 +204,8 @@ impl App {
         } else {
             font_note = "未找到系统中文字体（msyh/simhei/simsun）".to_string();
         }
-        cc.egui_ctx.set_fonts(fonts);
+        cc.egui_ctx.set_fonts(fonts.clone());
+        let base_fonts = fonts;
 
         let store = Store::open(data_dir().join("legado.redb")).expect("打开数据库失败");
         let sources: Vec<Arc<BookSource>> = store
@@ -208,6 +219,12 @@ impl App {
         let (img_tx, img_rx) = mpsc::channel();
         let settings = Self::load_settings(&store);
         let last_read = store.get_raw(KV, "last_read").ok().flatten();
+        let dav_cfg_loaded: crate::webdav::WebDavConfig = store
+            .get_raw(KV, "webdav_cfg")
+            .ok()
+            .flatten()
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default();
         let mut app = App {
             store,
             sources,
@@ -264,12 +281,21 @@ impl App {
             last_read,
             applied_dark: None,
             hwnd,
+            dav_cfg: dav_cfg_loaded,
+            dav_backups: Vec::new(),
+            dav_status: String::new(),
+            base_fonts,
         };
         app.reload_rules();
         app.reload_rss();
         let mut app = app.reload_shelf();
         if let Ok(a) = std::env::var("LEGADO_APPEARANCE") {
             app.settings.appearance = a;
+        }
+        // 启动时恢复用户字体与背景图
+        app.apply_user_font(&cc.egui_ctx);
+        if let Some(bg) = app.settings.bg_image.clone() {
+            app.load_bg_texture(&bg);
         }
         let sys_dark = cc
             .egui_ctx
@@ -282,7 +308,7 @@ impl App {
         app
     }
 
-    fn reload_shelf(mut self) -> Self {
+    fn reload_shelf_inplace(&mut self) {
         self.shelf = self
             .store
             .entries(SHELF)
@@ -295,6 +321,10 @@ impl App {
             })
             .collect();
         self.shelf.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+
+    fn reload_shelf(mut self) -> Self {
+        self.reload_shelf_inplace();
         self
     }
 
@@ -405,13 +435,22 @@ pub(crate) fn stat_color() -> egui::Color32 {
     accent()
 }
 
-/// 原生文件选择框（PowerShell WinForms，零依赖；非 Windows 返回 None）
-pub(crate) fn pick_file_json() -> Option<std::path::PathBuf> {
+/// 原生文件选择框（PowerShell WinForms + CREATE_NO_WINDOW，不闪黑框）
+pub(crate) fn pick_file(title: &str, filter: &str) -> Option<std::path::PathBuf> {
     #[cfg(windows)]
     {
-        let cmd = "Add-Type -AssemblyName System.Windows.Forms;                    $d = New-Object System.Windows.Forms.OpenFileDialog;                    $d.Title = '选择书源/规则 JSON 文件';                    $d.Filter = 'JSON 文件|*.json|文本文件|*.txt|所有文件|*.*';                    if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $d.FileName }";
+        let cmd = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; \
+             $d = New-Object System.Windows.Forms.OpenFileDialog; \
+             $d.Title = '{}'; \
+             $d.Filter = '{}'; \
+             if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ $d.FileName }}",
+            title, filter
+        );
+        use std::os::windows::process::CommandExt;
         let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-STA", "-Command", cmd])
+            .args(["-NoProfile", "-STA", "-Command", &cmd])
+            .creation_flags(0x0800_0000)
             .output()
             .ok()?;
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -423,8 +462,30 @@ pub(crate) fn pick_file_json() -> Option<std::path::PathBuf> {
     }
     #[cfg(not(windows))]
     {
+        let _ = (title, filter);
         None
     }
+}
+
+pub(crate) fn pick_file_json() -> Option<std::path::PathBuf> {
+    pick_file(
+        "选择书源/规则 JSON 文件",
+        "JSON 文件|*.json|文本文件|*.txt|所有文件|*.*",
+    )
+}
+
+pub(crate) fn pick_file_image() -> Option<std::path::PathBuf> {
+    pick_file(
+        "选择背景图片",
+        "图片|*.png;*.jpg;*.jpeg;*.webp;*.gif|所有文件|*.*",
+    )
+}
+
+pub(crate) fn pick_file_font() -> Option<std::path::PathBuf> {
+    pick_file(
+        "选择字体文件",
+        "字体|*.ttf;*.otf;*.ttc|所有文件|*.*",
+    )
 }
 
 /// 霓虹胶囊：选中=实色+光晕，未选=悬停淡亮。右侧所有可选项统一用它。
@@ -714,6 +775,55 @@ impl App {
                 UiEvent::CacheDone { count, total } => {
                     self.cache_task = None;
                     self.toast = format!("缓存完成 {}/{} 章", count, total);
+                }
+                UiEvent::DavTested(Ok(n)) => {
+                    self.dav_status = format!("连接正常，根目录 {n} 项");
+                    self.toast = self.dav_status.clone();
+                }
+                UiEvent::DavTested(Err(e)) => {
+                    self.dav_status = format!("连接失败：{e}");
+                    self.toast = self.dav_status.clone();
+                }
+                UiEvent::DavUploaded(Ok(name)) => {
+                    self.dav_status = format!("已上传 {name}");
+                    self.toast = self.dav_status.clone();
+                }
+                UiEvent::DavUploaded(Err(e)) => {
+                    self.dav_status = format!("上传失败：{e}");
+                    self.toast = self.dav_status.clone();
+                }
+                UiEvent::DavListed(Ok(list)) => {
+                    let mut files: Vec<_> = list.into_iter().filter(|e| !e.is_dir).collect();
+                    files.sort_by(|a, b| b.name.cmp(&a.name));
+                    self.dav_status = format!("云端 {} 份备份", files.len());
+                    self.dav_backups = files;
+                }
+                UiEvent::DavListed(Err(e)) => {
+                    self.dav_status = format!("列目录失败：{e}");
+                }
+                UiEvent::DavFetched(Ok(text)) => {
+                    match serde_json::from_str::<crate::webdav::Backup>(&text) {
+                        Ok(b) => {
+                            let st = crate::webdav::apply_backup(&self.store, &b);
+                            self.reload_rules();
+                            self.reload_rss();
+                            self.reload_shelf_inplace();
+                            self.reload_progress();
+                            self.dav_status = format!(
+                                "恢复完成：书源 {} · 订阅 {} · 规则 {} · 书架 {} · 进度 {}",
+                                st.sources, st.rss, st.rules, st.shelf, st.progress
+                            );
+                            self.toast = self.dav_status.clone();
+                        }
+                        Err(e) => {
+                            self.dav_status = format!("备份解析失败：{e}");
+                            self.toast = self.dav_status.clone();
+                        }
+                    }
+                }
+                UiEvent::DavFetched(Err(e)) => {
+                    self.dav_status = format!("下载失败：{e}");
+                    self.toast = self.dav_status.clone();
                 }
                 UiEvent::Failed(e) => {
                     self.toast = e.clone();
@@ -1526,11 +1636,38 @@ impl App {
         let ps = self.settings.para_spacing;
         let mg = self.settings.margin;
         let area_h = (ui.available_height() - 96.0).max(320.0);
+        let use_font = self.settings.use_custom_font && self.settings.font_path.is_some();
+        let fam = if use_font {
+            egui::FontFamily::Name("用户字体".into())
+        } else {
+            egui::FontFamily::Proportional
+        };
         egui::Frame::new()
             .fill(bg)
             .rounding(egui::Rounding::same(12))
             .inner_margin(egui::Margin::symmetric(4, 4))
             .show(ui, |ui| {
+                // 背景图：先铺底再写字（Painter::image 需要 TextureId + rect + uv + tint）
+                let bg_rect = ui.max_rect();
+                let bg_path = self.settings.bg_image.clone();
+                if let Some(p) = bg_path.as_deref() {
+                    let key = format!("bg:{p}");
+                    let tex_opt = self.covers.get(&key).cloned();
+                    if let Some(tex) = tex_opt {
+                        let a = (self.settings.bg_alpha * 255.0).clamp(0.0, 255.0) as u8;
+                        ui.painter().image(
+                            tex.id(),
+                            bg_rect,
+                            egui::Rect::from_min_max(
+                                egui::pos2(0.0, 0.0),
+                                egui::pos2(1.0, 1.0),
+                            ),
+                            egui::Color32::from_white_alpha(a),
+                        );
+                    } else {
+                        self.load_bg_texture(p);
+                    }
+                }
                 egui::ScrollArea::vertical()
                     .id_salt("content")
                     .auto_shrink([false, false])
@@ -1587,7 +1724,8 @@ impl App {
                                         egui::RichText::new(&pages[self.reader_page])
                                             .size(size)
                                             .line_height(Some(size * ls))
-                                            .color(fg),
+                                            .color(fg)
+                                            .font(egui::FontId::new(size, fam.clone())),
                                     );
                                 } else {
                                     for para in text.split('\n') {
@@ -1599,7 +1737,8 @@ impl App {
                                             egui::RichText::new(para)
                                                 .size(size)
                                                 .line_height(Some(size * ls))
-                                                .color(fg),
+                                                .color(fg)
+                                                .font(egui::FontId::new(size, fam.clone())),
                                         );
                                         ui.add_space(ps);
                                     }
@@ -2429,6 +2568,130 @@ impl App {
             .size(12.5)
             .weak(),
         );
+
+        // ------------------------------------------------ 外观资源：背景图 / 字体
+        ui.add_space(12.0);
+        card(ui, |ui| {
+            ui.label(egui::RichText::new("外观资源").size(16.0).strong());
+            ui.horizontal(|ui| {
+                ui.label("背景图");
+                let cur = self
+                    .settings
+                    .bg_image
+                    .clone()
+                    .unwrap_or_else(|| "无".to_string());
+                let short: String = cur.chars().take(46).collect();
+                ui.label(egui::RichText::new(short).size(12.5).weak());
+            });
+            ui.horizontal(|ui| {
+                if ui.add(ghost_btn("选择背景图…")).clicked() {
+                    self.pick_background();
+                }
+                if ui.add(ghost_btn("清除背景")).clicked() {
+                    self.clear_background();
+                }
+                if ui
+                    .add(egui::Slider::new(&mut self.settings.bg_alpha, 0.05..=1.0).text("不透明度"))
+                    .changed()
+                {
+                    self.save_settings();
+                }
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("字体");
+                let cur = self
+                    .settings
+                    .font_path
+                    .clone()
+                    .unwrap_or_else(|| "系统默认（微软雅黑等）".to_string());
+                let short: String = cur.chars().take(46).collect();
+                ui.label(egui::RichText::new(short).size(12.5).weak());
+            });
+            ui.horizontal(|ui| {
+                if ui.add(ghost_btn("选择字体…")).clicked() {
+                    self.pick_font(ui.ctx());
+                }
+                if ui.add(ghost_btn("恢复默认字体")).clicked() {
+                    self.reset_font(ui.ctx());
+                }
+                if ui
+                    .checkbox(&mut self.settings.use_custom_font, "正文使用自定义字体")
+                    .changed()
+                {
+                    self.save_settings();
+                    self.apply_user_font(ui.ctx());
+                }
+            });
+        });
+
+        // ------------------------------------------------ WebDAV 备份
+        ui.add_space(12.0);
+        card(ui, |ui| {
+            ui.label(egui::RichText::new("WebDAV 备份（飞牛 / 坚果云）").size(16.0).strong());
+            ui.add(
+                egui::TextEdit::singleline(&mut self.dav_cfg.url)
+                    .hint_text("如 https://dav.jianguoyun.com/dav/legado-rs")
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.dav_cfg.username)
+                        .hint_text("账号 / 邮箱")
+                        .desired_width(200.0),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.dav_cfg.password)
+                        .hint_text("密码 / 应用专用密码")
+                        .password(true)
+                        .desired_width(220.0),
+                );
+            });
+            ui.horizontal(|ui| {
+                if ui.add(ghost_btn("坚果云模板")).clicked() {
+                    self.dav_cfg.url = crate::webdav::PRESET_JIANYUN.to_string();
+                }
+                if ui.add(ghost_btn("飞牛模板")).clicked() {
+                    self.dav_cfg.url = crate::webdav::PRESET_FNOS_TEMPLATE.to_string();
+                }
+                ui.label(
+                    egui::RichText::new("坚果云请用「安全密码」；飞牛把 IP/端口换成你自己的")
+                        .size(12.0)
+                        .weak(),
+                );
+            });
+            ui.horizontal(|ui| {
+                if ui.add(action_btn("测试连接")).clicked() {
+                    self.dav_test();
+                }
+                if ui.add(ghost_btn("上传备份")).clicked() {
+                    self.dav_upload();
+                }
+                if ui.add(ghost_btn("恢复最新")).clicked() {
+                    self.dav_restore_latest();
+                }
+                if ui.add(ghost_btn("备份列表")).clicked() {
+                    self.dav_list();
+                }
+            });
+            if !self.dav_status.is_empty() {
+                ui.label(egui::RichText::new(&self.dav_status).size(12.5).weak());
+            }
+            let backups = self.dav_backups.clone();
+            for (i, e) in backups.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(format!(
+                        "{}  ·  {} KB  ·  {}",
+                        e.name,
+                        e.size / 1024,
+                        e.modified
+                    ));
+                    if ui.add(ghost_btn("恢复此份")).clicked() {
+                        self.dav_restore_at(i);
+                    }
+                });
+            }
+        });
     }
 
     pub fn draw_typography_panel(&mut self, ui: &mut egui::Ui) -> bool {
@@ -2525,6 +2788,187 @@ impl App {
                 done += 1;
             }
             let _ = tx.send(UiEvent::CacheDone { count: done, total });
+        });
+    }
+}
+
+impl App {
+    // ------------------------------------------------------------ 背景图 / 字体
+
+    pub fn load_bg_texture(&mut self, path: &str) {
+        let key = format!("bg:{path}");
+        if self.cover_pending.contains(&key) {
+            return;
+        }
+        self.cover_pending.insert(key.clone());
+        let tx = self.img_tx.clone();
+        let p = path.to_string();
+        std::thread::spawn(move || {
+            if let Ok(bytes) = std::fs::read(&p) {
+                if let Ok(img) = image::load_from_memory(&bytes) {
+                    let rgba = img.to_rgba8();
+                    let ci = egui::ColorImage::from_rgba_unmultiplied(
+                        [rgba.width() as usize, rgba.height() as usize],
+                        rgba.as_raw(),
+                    );
+                    let _ = tx.send((key, ci));
+                }
+            }
+        });
+    }
+
+    pub fn apply_user_font(&mut self, ctx: &egui::Context) {
+        let mut fonts = self.base_fonts.clone();
+        if let Some(p) = self.settings.font_path.as_deref() {
+            if let Ok(bytes) = std::fs::read(p) {
+                fonts
+                    .font_data
+                    .insert("用户字体".to_owned(), egui::FontData::from_owned(bytes).into());
+                for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+                    fonts
+                        .families
+                        .entry(fam)
+                        .or_default()
+                        .insert(0, "用户字体".to_owned());
+                }
+            }
+        }
+        ctx.set_fonts(fonts);
+    }
+
+    pub fn pick_background(&mut self) {
+        let Some(src) = pick_file_image() else {
+            self.toast = "未选择图片".to_string();
+            return;
+        };
+        let dir = data_dir().join("backgrounds");
+        let _ = std::fs::create_dir_all(&dir);
+        let name = src
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "bg.png".to_string());
+        let dst = dir.join(&name);
+        if std::fs::copy(&src, &dst).is_err() {
+            self.toast = "复制背景图失败".to_string();
+            return;
+        }
+        let p = dst.to_string_lossy().to_string();
+        self.settings.bg_image = Some(p.clone());
+        self.save_settings();
+        self.load_bg_texture(&p);
+        self.toast = format!("背景图已设置：{name}");
+    }
+
+    pub fn clear_background(&mut self) {
+        self.settings.bg_image = None;
+        self.save_settings();
+        self.toast = "已清除背景图".to_string();
+    }
+
+    pub fn pick_font(&mut self, ctx: &egui::Context) {
+        let Some(src) = pick_file_font() else {
+            self.toast = "未选择字体".to_string();
+            return;
+        };
+        let dir = data_dir().join("fonts");
+        let _ = std::fs::create_dir_all(&dir);
+        let name = src
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "font.ttf".to_string());
+        let dst = dir.join(&name);
+        if std::fs::copy(&src, &dst).is_err() {
+            self.toast = "复制字体文件失败".to_string();
+            return;
+        }
+        let p = dst.to_string_lossy().to_string();
+        self.settings.font_path = Some(p);
+        self.settings.use_custom_font = true;
+        self.save_settings();
+        self.apply_user_font(ctx);
+        self.toast = format!("字体已加载：{name}");
+    }
+
+    pub fn reset_font(&mut self, ctx: &egui::Context) {
+        self.settings.font_path = None;
+        self.settings.use_custom_font = false;
+        self.save_settings();
+        self.apply_user_font(ctx);
+        self.toast = "已恢复默认字体".to_string();
+    }
+
+    // ------------------------------------------------------------ WebDAV
+
+    pub fn save_dav_cfg(&mut self) {
+        if let Ok(json) = serde_json::to_string(&self.dav_cfg) {
+            let _ = self.store.put_raw(KV, "webdav_cfg", &json);
+        }
+    }
+
+    pub fn dav_test(&mut self) {
+        self.save_dav_cfg();
+        let cfg = self.dav_cfg.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let r = if cfg.url.trim().is_empty() {
+                Err("请先填写 WebDAV 地址".to_string())
+            } else {
+                crate::webdav::WebDav::new(cfg).test()
+            };
+            let _ = tx.send(UiEvent::DavTested(r));
+        });
+    }
+
+    pub fn dav_upload(&mut self) {
+        self.save_dav_cfg();
+        if self.dav_cfg.url.trim().is_empty() {
+            self.dav_status = "请先填写 WebDAV 地址".to_string();
+            return;
+        }
+        // 备份内容在 UI 线程打包（数据量小、避免 Store 跨线程）
+        let b = crate::webdav::build_backup(&self.store);
+        let json = serde_json::to_string_pretty(&b).unwrap_or_default();
+        let name = crate::webdav::backup_filename(chrono::Local::now());
+        let cfg = self.dav_cfg.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let dav = crate::webdav::WebDav::new(cfg);
+            let r = dav
+                .write(&name, &json)
+                .and_then(|_| dav.write("latest.json", &json).map(|_| name.clone()));
+            let _ = tx.send(UiEvent::DavUploaded(r));
+        });
+    }
+
+    pub fn dav_list(&mut self) {
+        self.save_dav_cfg();
+        let cfg = self.dav_cfg.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let r = crate::webdav::WebDav::new(cfg).list("");
+            let _ = tx.send(UiEvent::DavListed(r));
+        });
+    }
+
+    pub fn dav_restore_latest(&mut self) {
+        self.dav_restore_named("latest.json");
+    }
+
+    pub fn dav_restore_at(&mut self, i: usize) {
+        if let Some(e) = self.dav_backups.get(i) {
+            let path = e.name.clone();
+            self.dav_restore_named(&path);
+        }
+    }
+
+    fn dav_restore_named(&mut self, name: &str) {
+        self.save_dav_cfg();
+        let cfg = self.dav_cfg.clone();
+        let name = name.to_string();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let r = crate::webdav::WebDav::new(cfg).read(&name);
+            let _ = tx.send(UiEvent::DavFetched(r));
         });
     }
 }

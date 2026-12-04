@@ -128,6 +128,22 @@ pub struct ReaderSettings {
     pub cache_ahead: usize,
     /// 书架显示：true 封面墙，false 列表
     pub shelf_grid: bool,
+    /// 阅读背景图（本地文件绝对路径）
+    #[serde(default)]
+    pub bg_image: Option<String>,
+    /// 背景图不透明度 0–1
+    #[serde(default = "default_bg_alpha")]
+    pub bg_alpha: f32,
+    /// 自定义字体文件路径
+    #[serde(default)]
+    pub font_path: Option<String>,
+    /// 正文是否使用自定义字体
+    #[serde(default)]
+    pub use_custom_font: bool,
+}
+
+fn default_bg_alpha() -> f32 {
+    0.55
 }
 
 impl Default for ReaderSettings {
@@ -144,6 +160,10 @@ impl Default for ReaderSettings {
             follow_time: false,
             cache_ahead: 10,
             shelf_grid: true,
+            bg_image: None,
+            bg_alpha: 0.55,
+            font_path: None,
+            use_custom_font: false,
         }
     }
 }

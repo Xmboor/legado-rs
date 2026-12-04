@@ -19,6 +19,7 @@ pub mod storage;
 pub mod theme;
 pub mod source;
 pub mod web_book;
+pub mod webdav;
 
 /// boa 的 GC 是线程局部的：进程退出前统一回收一次，避免 TLS 析构 panic
 pub fn finish() {
