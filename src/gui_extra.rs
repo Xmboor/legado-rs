@@ -392,7 +392,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.rules_path)
-                    .hint_text("规则 JSON 路径")
+                    .hint_text("规则 JSON 路径或 https:// 链接")
                     .desired_width(380.0),
             );
             if ui.add(crate::gui::ghost_btn("选择文件…")).clicked() {
@@ -410,9 +410,27 @@ impl App {
                     }
                 }
                 let p = self.rules_path.trim().to_string();
-                match std::fs::read_to_string(&p) {
-                    Ok(text) => self.rules_import_text(&text),
-                    Err(e) => self.toast = format!("读取失败: {e}"),
+                if p.starts_with("http://") || p.starts_with("https://") {
+                    let fetcher = crate::net::Fetcher::default();
+                    let tx = self.tx.clone();
+                    self.spawn(move |tx| {
+                        let text = fetcher.get_text(&p);
+                        let t = text.trim_start().to_string();
+                        if t.starts_with('[') || t.starts_with('{') {
+                            let _ = tx.send(UiEvent::RulesText(text));
+                        } else {
+                            let _ = tx.send(UiEvent::Failed(format!(
+                                "链接未返回规则 JSON（前 60 字：{}）",
+                                t.chars().take(60).collect::<String>()
+                            )));
+                        }
+                    });
+                    self.toast = "正在拉取网络规则…".to_string();
+                } else {
+                    match std::fs::read_to_string(&p) {
+                        Ok(text) => self.rules_import_text(&text),
+                        Err(e) => self.toast = format!("读取失败: {e}"),
+                    }
                 }
             }
             if ui.add(crate::gui::ghost_btn("全部启用")).clicked() {

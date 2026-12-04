@@ -55,6 +55,8 @@ pub enum UiEvent {
         cleaned: usize,
     },
     RssImportText(String),
+    BookSourceText(String),
+    RulesText(String),
     DavTested(Result<usize, String>),
     DavUploaded(Result<String, String>),
     DavFetched(Result<String, String>),
@@ -760,6 +762,12 @@ impl App {
                 UiEvent::RssImportText(text) => {
                     self.rss_import_text(&text);
                 }
+                UiEvent::BookSourceText(text) => {
+                    self.import_book_source_text(&text);
+                }
+                UiEvent::RulesText(text) => {
+                    self.rules_import_text(&text);
+                }
                 UiEvent::CacheProgress { done, total, title } => {
                     self.cache_task = Some((done, total, title));
                 }
@@ -1357,7 +1365,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.import_path)
-                    .hint_text("书源 JSON 文件路径（可多个，用 ; 分隔）")
+                    .hint_text("书源 JSON 路径或 https:// 链接，多个用 ; 分隔")
                     .desired_width(420.0),
             );
             if ui.add(ghost_btn("选择文件…")).clicked() {
@@ -2043,35 +2051,57 @@ impl App {
             .map(|s| s.to_string())
             .collect();
         if paths.is_empty() {
-            // 没填路径就直接弹原生文件框，不再让用户去敲路径
-            if let Some(p) = pick_file_json() {
-                self.import_path = p.to_string_lossy().to_string();
-                paths = vec![self.import_path.clone()];
-            } else {
-                self.toast = "已取消导入".to_string();
-                return;
-            }
-        }
-        let mut total = 0usize;
-        let mut searchable = 0usize;
-        let mut pairs = Vec::new();
-        for p in &paths {
-            let Ok(text) = std::fs::read_to_string(p) else {
-                self.toast = format!("读取失败：{p}");
-                return;
-            };
-            for s in parse_book_sources(&text) {
-                if !s.search_url.trim().is_empty() {
-                    searchable += 1;
-                }
-                pairs.push((s.book_source_url.clone(), serde_json::to_string(&s).unwrap_or_default()));
-                total += 1;
-            }
-        }
-        if total == 0 {
-            self.toast = "未解析出书源".to_string();
+            // 没填就直接弹框：先问本地文件还是链接
+            self.toast = "请点「选择文件…」或粘贴 https:// 书源链接".to_string();
             return;
         }
+        // 分离 https 链接与本地路径
+        let urls: Vec<String> = paths
+            .iter()
+            .filter(|p| p.starts_with("http://") || p.starts_with("https://"))
+            .cloned()
+            .collect();
+        paths.retain(|p| !p.starts_with("http://") && !p.starts_with("https://"));
+        for p in &paths {
+            match std::fs::read_to_string(p) {
+                Ok(text) => self.import_book_source_text(&text),
+                Err(e) => self.toast = format!("读取失败：{p} ({e})"),
+            }
+        }
+        if !urls.is_empty() {
+            let n_urls = urls.len();
+            let fetcher = crate::net::Fetcher::default();
+            let tx = self.tx.clone();
+            self.spawn(move |tx| {
+                for u in urls {
+                    let text = fetcher.get_text(&u);
+                    let trimmed = text.trim_start();
+                    if trimmed.starts_with('[') || trimmed.starts_with('{') {
+                        let _ = tx.send(UiEvent::BookSourceText(text));
+                    } else {
+                        let _ = tx.send(UiEvent::Failed(format!(
+                            "链接未返回书源 JSON（前 60 字：{}）",
+                            text.chars().take(60).collect::<String>()
+                        )));
+                    }
+                }
+            });
+            self.toast = format!("正在拉取 {n_urls} 个网络书源…");
+        }
+    }
+
+    /// 解析并入库书源 JSON（本地文件与网络导入共用）
+    fn import_book_source_text(&mut self, text: &str) {
+        let sources = parse_book_sources(text);
+        if sources.is_empty() {
+            self.toast = "未解析出书源，请确认是阅读 App 导出的 JSON".to_string();
+            return;
+        }
+        let searchable = sources.iter().filter(|s| !s.search_url.trim().is_empty()).count();
+        let pairs: Vec<(String, String)> = sources
+            .iter()
+            .map(|s| (s.book_source_url.clone(), serde_json::to_string(s).unwrap_or_default()))
+            .collect();
         let _ = self.store.put_many(SOURCES, &pairs);
         self.sources = self
             .store
@@ -2082,8 +2112,9 @@ impl App {
             .map(Arc::new)
             .collect();
         self.clients.clear();
-        self.toast = format!("导入 {total} 个书源（{searchable} 个可搜索）");
+        self.toast = format!("导入 {} 个书源（{} 个可搜索）", pairs.len(), searchable);
     }
+
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
@@ -2479,6 +2510,11 @@ impl App {
             .ctx()
             .system_theme()
             .map(|t| t == egui::Theme::Dark);
+        // 内容多：整页可滚动
+        egui::ScrollArea::vertical()
+            .id_salt("settings")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
         let changed = card(ui, |ui| {
             ui.label(egui::RichText::new("外观").size(16.0).strong());
             ui.horizontal(|ui| {
@@ -2577,41 +2613,6 @@ impl App {
             .size(12.5)
             .weak(),
         );
-
-        // ------------------------------------------------ 界面缩放
-        ui.add_space(10.0);
-        card(ui, |ui| {
-            ui.label(egui::RichText::new("界面缩放").size(16.0).strong());
-            ui.horizontal(|ui| {
-                let mut auto = self.settings.ui_scale <= 0.0;
-                if ui.checkbox(&mut auto, "跟随系统 DPI").changed() {
-                    self.settings.ui_scale = if auto { 0.0 } else { 1.0 };
-                    self.save_settings();
-                    let z = if auto { 1.0 } else { self.settings.ui_scale };
-                    ui.ctx().set_zoom_factor(z);
-                }
-                if self.settings.ui_scale > 0.0 {
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut self.settings.ui_scale, 0.75..=2.0)
-                                .text("倍率")
-                                .step_by(0.05),
-                        )
-                        .changed()
-                    {
-                        self.save_settings();
-                        ui.ctx().set_zoom_factor(self.settings.ui_scale);
-                    }
-                } else {
-                    let cur = ui.ctx().zoom_factor();
-                    ui.label(
-                        egui::RichText::new(format!("当前 {cur:.2}×（由系统 DPI 决定）"))
-                            .size(12.5)
-                            .weak(),
-                    );
-                }
-            });
-        });
 
         // ------------------------------------------------ 外观资源：背景图 / 字体
         ui.add_space(12.0);
@@ -2736,6 +2737,8 @@ impl App {
                 });
             }
         });
+            });
+        ui.add_space(16.0);
     }
 
     pub fn draw_typography_panel(&mut self, ui: &mut egui::Ui) -> bool {
