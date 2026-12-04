@@ -1,0 +1,35 @@
+{
+  "sha": "daa7d4e16d4b6faf8bb9898c47df521dbfe913e3",
+  "node_id": "C_kwDOWGSieNoAKGRhYTdkNGUxNmQ0YjZmYWY4YmI5ODk4YzQ3ZGY1MjFkYmZlOTEzZTM",
+  "url": "https://api.github.com/repos/Xmboor/legado-rs/git/commits/daa7d4e16d4b6faf8bb9898c47df521dbfe913e3",
+  "html_url": "https://github.com/Xmboor/legado-rs/commit/daa7d4e16d4b6faf8bb9898c47df521dbfe913e3",
+  "author": {
+    "name": "Fzz",
+    "email": "xmboor@outlook.com",
+    "date": "2026-12-04T09:00:18Z"
+  },
+  "committer": {
+    "name": "Fzz",
+    "email": "xmboor@outlook.com",
+    "date": "2026-12-04T09:00:18Z"
+  },
+  "tree": {
+    "sha": "98bc34033a3a2874aa0c930146160b5662aa424f",
+    "url": "https://api.github.com/repos/Xmboor/legado-rs/git/trees/98bc34033a3a2874aa0c930146160b5662aa424f"
+  },
+  "message": "0.5.3 remote sync: fix pick_file duplicate, FontFamily::Name, bg draw args, dav_cfg placement",
+  "parents": [
+    {
+      "sha": "d652cbeb9353a409b7ef16010d1bb18a035f0379",
+      "url": "https://api.github.com/repos/Xmboor/legado-rs/git/commits/d652cbeb9353a409b7ef16010d1bb18a035f0379",
+      "html_url": "https://github.com/Xmboor/legado-rs/commit/d652cbeb9353a409b7ef16010d1bb18a035f0379"
+    }
+  ],
+  "verification": {
+    "verified": false,
+    "reason": "unsigned",
+    "signature": null,
+    "payload": null,
+    "verified_at": null
+  }
+}

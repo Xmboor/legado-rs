@@ -140,6 +140,9 @@ pub struct ReaderSettings {
     /// 正文是否使用自定义字体
     #[serde(default)]
     pub use_custom_font: bool,
+    /// 界面缩放倍率；<=0 表示跟随系统 DPI
+    #[serde(default)]
+    pub ui_scale: f32,
 }
 
 fn default_bg_alpha() -> f32 {
@@ -164,6 +167,7 @@ impl Default for ReaderSettings {
             bg_alpha: 0.55,
             font_path: None,
             use_custom_font: false,
+            ui_scale: 0.0,
         }
     }
 }

@@ -307,10 +307,21 @@ impl App {
 
     fn do_rss_import_file(&mut self) {
         let p = self.rss_import_path.trim().to_string();
-        if p.is_empty() {
-            self.toast = "请填订阅源 JSON 路径".to_string();
-            return;
-        }
+        let p = if p.is_empty() {
+            // 没填路径就直接弹原生文件框，一次完成
+            match crate::gui::pick_file_json() {
+                Some(sel) => {
+                    self.rss_import_path = sel.to_string_lossy().to_string();
+                    self.rss_import_path.clone()
+                }
+                None => {
+                    self.toast = "已取消导入".to_string();
+                    return;
+                }
+            }
+        } else {
+            p
+        };
         match std::fs::read_to_string(&p) {
             Ok(text) => self.rss_import_text(&text),
             Err(e) => self.toast = format!("读取失败: {e}"),
@@ -390,6 +401,14 @@ impl App {
                 }
             }
             if ui.add(crate::gui::action_btn("导入")).clicked() {
+                if self.rules_path.trim().is_empty() {
+                    if let Some(p) = crate::gui::pick_file_json() {
+                        self.rules_path = p.to_string_lossy().to_string();
+                    } else {
+                        self.toast = "已取消导入".to_string();
+                        return;
+                    }
+                }
                 let p = self.rules_path.trim().to_string();
                 match std::fs::read_to_string(&p) {
                     Ok(text) => self.rules_import_text(&text),

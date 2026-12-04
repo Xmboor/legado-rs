@@ -1,6 +1,6 @@
 [package]
 name = "legado-rs"
-version = "0.5.3"
+version = "0.5.4"
 edition = "2021"
 default-run = "legado-rs"
 
@@ -47,6 +47,7 @@ window-vibrancy = { version = "0.5", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_Graphics_Dwm"] }
 quick-xml = "0.37"
+rfd = { version = "0.15", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

@@ -292,7 +292,10 @@ impl App {
         if let Ok(a) = std::env::var("LEGADO_APPEARANCE") {
             app.settings.appearance = a;
         }
-        // 启动时恢复用户字体与背景图
+        // 启动时恢复界面缩放、用户字体与背景图
+        if app.settings.ui_scale > 0.0 {
+            cc.egui_ctx.set_zoom_factor(app.settings.ui_scale);
+        }
         app.apply_user_font(&cc.egui_ctx);
         if let Some(bg) = app.settings.bg_image.clone() {
             app.load_bg_texture(&bg);
@@ -437,34 +440,25 @@ pub(crate) fn stat_color() -> egui::Color32 {
 
 /// 原生文件选择框（PowerShell WinForms + CREATE_NO_WINDOW，不闪黑框）
 pub(crate) fn pick_file(title: &str, filter: &str) -> Option<std::path::PathBuf> {
-    #[cfg(windows)]
-    {
-        let cmd = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; \
-             $d = New-Object System.Windows.Forms.OpenFileDialog; \
-             $d.Title = '{}'; \
-             $d.Filter = '{}'; \
-             if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ $d.FileName }}",
-            title, filter
-        );
-        use std::os::windows::process::CommandExt;
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-STA", "-Command", &cmd])
-            .creation_flags(0x0800_0000)
-            .output()
-            .ok()?;
-        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if text.is_empty() {
-            None
+    // rfd 走 Windows 原生 IFileOpenDialog（COM），秒开、无子进程、无黑框
+    let mut dlg = rfd::FileDialog::new().set_title(title);
+    // 把 "名称|*.ext;*.ext2|名称2|*.*" 解析成 rfd 过滤器
+    let parts: Vec<&str> = filter.split('|').collect();
+    let mut i = 0usize;
+    while i + 1 < parts.len() {
+        let exts: Vec<&str> = parts[i + 1]
+            .split(';')
+            .map(|e| e.trim_start_matches('*').trim_start_matches('.'))
+            .filter(|e| !e.is_empty())
+            .collect();
+        if exts.is_empty() {
+            dlg = dlg.add_filter(parts[i], &["*"]);
         } else {
-            Some(std::path::PathBuf::from(text))
+            dlg = dlg.add_filter(parts[i], &exts);
         }
+        i += 2;
     }
-    #[cfg(not(windows))]
-    {
-        let _ = (title, filter);
-        None
-    }
+    dlg.pick_file()
 }
 
 pub(crate) fn pick_file_json() -> Option<std::path::PathBuf> {
@@ -2041,15 +2035,22 @@ impl App {
     }
 
     fn do_import(&mut self) {
-        let paths: Vec<&str> = self
+        let mut paths: Vec<String> = self
             .import_path
             .split([';', '\n'])
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
             .collect();
         if paths.is_empty() {
-            self.toast = "请填书源 JSON 路径".to_string();
-            return;
+            // 没填路径就直接弹原生文件框，不再让用户去敲路径
+            if let Some(p) = pick_file_json() {
+                self.import_path = p.to_string_lossy().to_string();
+                paths = vec![self.import_path.clone()];
+            } else {
+                self.toast = "已取消导入".to_string();
+                return;
+            }
         }
         let mut total = 0usize;
         let mut searchable = 0usize;
@@ -2165,10 +2166,14 @@ fn apply_backdrop(cc: &eframe::CreationContext<'_>, hwnd: Option<std::num::NonZe
             egui::Stroke::new(1.0, egui::Color32::from_gray(ink_main));
         s.visuals.widgets.inactive.fg_stroke =
             egui::Stroke::new(1.0, egui::Color32::from_gray(ink_main));
-        s.visuals.widgets.hovered.fg_stroke =
-            egui::Stroke::new(1.0, egui::Color32::from_gray(245));
-        s.visuals.widgets.active.fg_stroke =
-            egui::Stroke::new(1.0, egui::Color32::from_gray(250));
+        s.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(
+            1.0,
+            egui::Color32::from_gray(if p.dark { 245 } else { 30 }),
+        );
+        s.visuals.widgets.active.fg_stroke = egui::Stroke::new(
+            1.0,
+            egui::Color32::from_gray(if p.dark { 250 } else { 20 }),
+        );
         s.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(
             1.0,
             egui::Color32::from_gray(if p.dark { 52 } else { 205 }),
@@ -2268,10 +2273,14 @@ pub fn apply_appearance(ctx: &egui::Context, dark: bool, hwnd: Option<std::num::
             egui::Stroke::new(1.0, egui::Color32::from_gray(ink_main));
         s.visuals.widgets.inactive.fg_stroke =
             egui::Stroke::new(1.0, egui::Color32::from_gray(ink_main));
-        s.visuals.widgets.hovered.fg_stroke =
-            egui::Stroke::new(1.0, egui::Color32::from_gray(245));
-        s.visuals.widgets.active.fg_stroke =
-            egui::Stroke::new(1.0, egui::Color32::from_gray(250));
+        s.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(
+            1.0,
+            egui::Color32::from_gray(if p.dark { 245 } else { 30 }),
+        );
+        s.visuals.widgets.active.fg_stroke = egui::Stroke::new(
+            1.0,
+            egui::Color32::from_gray(if p.dark { 250 } else { 20 }),
+        );
         s.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(
             1.0,
             egui::Color32::from_gray(if p.dark { 52 } else { 205 }),
@@ -2568,6 +2577,41 @@ impl App {
             .size(12.5)
             .weak(),
         );
+
+        // ------------------------------------------------ 界面缩放
+        ui.add_space(10.0);
+        card(ui, |ui| {
+            ui.label(egui::RichText::new("界面缩放").size(16.0).strong());
+            ui.horizontal(|ui| {
+                let mut auto = self.settings.ui_scale <= 0.0;
+                if ui.checkbox(&mut auto, "跟随系统 DPI").changed() {
+                    self.settings.ui_scale = if auto { 0.0 } else { 1.0 };
+                    self.save_settings();
+                    let z = if auto { 1.0 } else { self.settings.ui_scale };
+                    ui.ctx().set_zoom_factor(z);
+                }
+                if self.settings.ui_scale > 0.0 {
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut self.settings.ui_scale, 0.75..=2.0)
+                                .text("倍率")
+                                .step_by(0.05),
+                        )
+                        .changed()
+                    {
+                        self.save_settings();
+                        ui.ctx().set_zoom_factor(self.settings.ui_scale);
+                    }
+                } else {
+                    let cur = ui.ctx().zoom_factor();
+                    ui.label(
+                        egui::RichText::new(format!("当前 {cur:.2}×（由系统 DPI 决定）"))
+                            .size(12.5)
+                            .weak(),
+                    );
+                }
+            });
+        });
 
         // ------------------------------------------------ 外观资源：背景图 / 字体
         ui.add_space(12.0);
