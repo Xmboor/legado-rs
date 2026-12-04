@@ -336,14 +336,56 @@ use std::sync::atomic::AtomicU8;
 /// 当前界面是否为深色（0=浅色, 1=深色）。配色助手都读它，外观切换时刷新。
 pub(crate) static DARK_MODE: AtomicU8 = AtomicU8::new(1);
 
+/// 动态强调色：跟随当前模块（音游感：选中哪个模块，全局主色就变成它的颜色）
+static ACC_R: AtomicU8 = AtomicU8::new(96);
+static ACC_G: AtomicU8 = AtomicU8::new(165);
+static ACC_B: AtomicU8 = AtomicU8::new(250);
+
+/// 每个模块的专属霓虹色（参照节奏游戏的高饱和强调色）
+pub(crate) fn module_rgb(v: View) -> (u8, u8, u8) {
+    match v {
+        View::Home => (96, 165, 250),    // 天蓝
+        View::Shelf => (86, 205, 140),   // 翠绿
+        View::Explore => (64, 172, 255),  // 亮蓝
+        View::Search => (170, 122, 255),  // 紫罗兰
+        View::Sources => (255, 164, 66),  // 琥珀橙
+        View::Rss => (52, 212, 210),     // 青色
+        View::Rules => (255, 112, 154),   // 玫粉
+        View::Reader => (255, 208, 92),   // 金黄
+        View::Settings => (152, 160, 178),// 灰蓝
+    }
+}
+
+pub(crate) fn module_color(v: View) -> egui::Color32 {
+    let (r, g, b) = module_rgb(v);
+    egui::Color32::from_rgb(r, g, b)
+}
+
+/// 切换模块/外观时刷新全局强调色
+pub(crate) fn set_module_accent(v: View) {
+    let (mut r, mut g, mut b) = module_rgb(v);
+    if DARK_MODE.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+        // 浅色背景下压暗，保证白字按钮可读
+        r = (r as f32 * 0.80) as u8;
+        g = (g as f32 * 0.80) as u8;
+        b = (b as f32 * 0.86) as u8;
+    }
+    ACC_R.store(r, std::sync::atomic::Ordering::Relaxed);
+    ACC_G.store(g, std::sync::atomic::Ordering::Relaxed);
+    ACC_B.store(b, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub(crate) fn pal() -> crate::theme::Palette {
     crate::theme::Palette::of(DARK_MODE.load(std::sync::atomic::Ordering::Relaxed) == 1)
 }
 
-/// 主强调色（选中态 / 主按钮）
+/// 主强调色（跟随当前模块的霓虹色）
 pub(crate) fn accent() -> egui::Color32 {
-    let a = pal().accent;
-    egui::Color32::from_rgb(a[0], a[1], a[2])
+    egui::Color32::from_rgb(
+        ACC_R.load(std::sync::atomic::Ordering::Relaxed),
+        ACC_G.load(std::sync::atomic::Ordering::Relaxed),
+        ACC_B.load(std::sync::atomic::Ordering::Relaxed),
+    )
 }
 /// 列表卡片底色（半透明，让 acrylic 透出来）
 pub(crate) fn card_color() -> egui::Color32 {
@@ -355,10 +397,24 @@ pub(crate) fn nav_color() -> egui::Color32 {
     let c = pal().nav;
     egui::Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
 }
-/// 统计数字 / 模块大字母
+/// 统计数字 / 模块大字母 / 标题下划线
 pub(crate) fn stat_color() -> egui::Color32 {
-    let a = pal().stat;
-    egui::Color32::from_rgb(a[0], a[1], a[2])
+    accent()
+}
+
+/// 带霓虹下划线的小节标题
+pub(crate) fn titled(ui: &mut egui::Ui, text: &str) {
+    let resp = ui.label(egui::RichText::new(text).size(23.0).strong());
+    let r = resp.rect;
+    ui.painter().rect_filled(
+        egui::Rect::from_min_size(
+            egui::pos2(r.min.x + 1.0, r.max.y + 3.0),
+            egui::vec2(46.0, 3.5),
+        ),
+        egui::Rounding::same(2),
+        accent().gamma_multiply(0.9),
+    );
+    ui.add_space(8.0);
 }
 /// 次级文字
 pub(crate) fn dim() -> egui::Color32 {
@@ -425,6 +481,21 @@ impl eframe::App for App {
         if self.applied_dark != Some(want) {
             apply_appearance(ctx, want, self.hwnd);
             self.applied_dark = Some(want);
+        }
+        let prev = (
+            ACC_R.load(std::sync::atomic::Ordering::Relaxed),
+            ACC_G.load(std::sync::atomic::Ordering::Relaxed),
+            ACC_B.load(std::sync::atomic::Ordering::Relaxed),
+        );
+        set_module_accent(self.view);
+        let now = (
+            ACC_R.load(std::sync::atomic::Ordering::Relaxed),
+            ACC_G.load(std::sync::atomic::Ordering::Relaxed),
+            ACC_B.load(std::sync::atomic::Ordering::Relaxed),
+        );
+        if prev != now {
+            // 强调色变了，让选中描边/进度条等 visuals 同步
+            ctx.request_repaint();
         }
         self.poll(ctx);
         self.draw(ctx);
@@ -571,18 +642,19 @@ impl App {
 
     fn draw(&mut self, ctx: &egui::Context) {
         egui::SidePanel::left("nav")
+            .default_width(206.0)
             .frame(
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(10, 14))
+                    .inner_margin(egui::Margin::symmetric(16, 20))
                     .fill(nav_color()),
             )
             .show(ctx, |ui| {
-                ui.set_min_width(150.0);
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new("阅读 legado").size(21.0).strong());
-                ui.label(egui::RichText::new("Rust 引擎").size(12.0).weak());
-                ui.add_space(12.0);
-                for (v, label) in [
+                ui.set_min_width(174.0);
+                ui.add_space(10.0);
+                ui.label(egui::RichText::new("阅读 legado").size(24.0).strong());
+                ui.label(egui::RichText::new("Rust 引擎 · 桌面阅读").size(12.5).weak());
+                ui.add_space(18.0);
+                let items: [(View, &str); 9] = [
                     (View::Home, "首页"),
                     (View::Shelf, "书架"),
                     (View::Explore, "发现"),
@@ -592,28 +664,75 @@ impl App {
                     (View::Rules, "规则"),
                     (View::Reader, "阅读"),
                     (View::Settings, "设置"),
-                ] {
+                ];
+                let ink = ui.visuals().text_color();
+                egui::ScrollArea::vertical()
+                    .id_salt("navitems")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                for (v, label) in items {
                     let sel = self.view == v;
-                    let fill = if sel {
-                        accent()
+                    let mc = module_color(v);
+                    let (rect, resp) =
+                        ui.allocate_exact_size(egui::vec2(170.0, 40.0), egui::Sense::click());
+                    let p = ui.painter();
+                    if sel {
+                        // 选中：外圈光晕 + 实色胶囊 + 左侧亮条（音游选档的感觉）
+                        p.rect_filled(
+                            rect.expand(5.0),
+                            egui::Rounding::same(17),
+                            mc.gamma_multiply(0.10),
+                        );
+                        p.rect_filled(
+                            rect.expand(2.5),
+                            egui::Rounding::same(15),
+                            mc.gamma_multiply(0.26),
+                        );
+                        p.rect_filled(rect, egui::Rounding::same(12), mc);
+                        p.rect_filled(
+                            egui::Rect::from_min_size(
+                                rect.min + egui::vec2(6.0, 12.0),
+                                egui::vec2(4.0, rect.height() - 24.0),
+                            ),
+                            egui::Rounding::same(2),
+                            egui::Color32::from_white_alpha(225),
+                        );
+                        let (r, g, b) = module_rgb(v);
+                        let lum = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
+                        let fg = if lum > 165.0 {
+                            egui::Color32::from_rgb(18, 20, 26)
+                        } else {
+                            egui::Color32::WHITE
+                        };
+                        p.text(
+                            rect.center() + egui::vec2(6.0, 1.0),
+                            egui::Align2::CENTER_CENTER,
+                            label,
+                            egui::FontId::new(17.5, egui::FontFamily::Proportional),
+                            fg,
+                        );
                     } else {
-                        egui::Color32::TRANSPARENT
-                    };
-                    let txt = if sel {
-                        egui::RichText::new(label).size(16.0).strong()
-                    } else {
-                        egui::RichText::new(label).size(16.0)
-                    };
-                    if ui
-                        .add(
-                            egui::Button::new(txt)
-                                .fill(fill)
-                                .stroke(egui::Stroke::NONE)
-                                .rounding(egui::Rounding::same(9))
-                                .min_size(egui::vec2(124.0, 36.0)),
-                        )
-                        .clicked()
-                    {
+                        if resp.hovered() {
+                            p.rect_filled(
+                                rect,
+                                egui::Rounding::same(12),
+                                mc.gamma_multiply(0.15),
+                            );
+                        }
+                        p.circle_filled(
+                            rect.min + egui::vec2(18.0, rect.height() / 2.0),
+                            if resp.hovered() { 4.4 } else { 3.6 },
+                            mc.gamma_multiply(if resp.hovered() { 1.0 } else { 0.8 }),
+                        );
+                        p.text(
+                            egui::pos2(rect.min.x + 34.0, rect.center().y + 1.0),
+                            egui::Align2::LEFT_CENTER,
+                            label,
+                            egui::FontId::new(17.0, egui::FontFamily::Proportional),
+                            if resp.hovered() { ink } else { ink.gamma_multiply(0.82) },
+                        );
+                    }
+                    if resp.clicked() {
                         if v == View::Shelf {
                             self.shelf = self
                                 .store
@@ -627,23 +746,26 @@ impl App {
                             self.shelf.sort_by(|a, b| a.0.cmp(&b.0));
                         }
                         self.view = v;
+                        set_module_accent(v);
                     }
-                    ui.add_space(3.0);
+                    ui.add_space(5.0);
                 }
+                    });
                 ui.add_space(10.0);
                 egui::Frame::group(ui.style())
                     .fill(card_color())
                     .stroke(egui::Stroke::NONE)
                     .rounding(egui::Rounding::same(10))
-                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .inner_margin(egui::Margin::symmetric(12, 10))
                     .show(ui, |ui| {
                         ui.label(
                             egui::RichText::new(format!(
-                                "书源 {} · 书架 {}",
+                                "书源 {} · 书架 {} · 规则 {}",
                                 self.sources.len(),
-                                self.shelf.len()
+                                self.shelf.len(),
+                                self.rules.len()
                             ))
-                            .size(12.5)
+                            .size(13.0)
                             .weak(),
                         );
                     });
@@ -653,10 +775,10 @@ impl App {
                         .fill(card_color())
                         .stroke(egui::Stroke::NONE)
                         .rounding(egui::Rounding::same(10))
-                        .inner_margin(egui::Margin::symmetric(10, 8))
+                        .inner_margin(egui::Margin::symmetric(12, 10))
                         .show(ui, |ui| {
-                            ui.set_max_width(128.0);
-                            ui.label(egui::RichText::new(&self.toast).size(12.5).weak());
+                            ui.set_max_width(162.0);
+                            ui.label(egui::RichText::new(&self.toast).size(13.0).weak());
                         });
                 }
             });
@@ -675,8 +797,7 @@ impl App {
     }
 
     fn draw_shelf(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new("书架").size(22.0).strong());
-        ui.add_space(6.0);
+        titled(ui, "书架");
         self.reload_progress();
         let mut groups: Vec<String> = vec!["全部".to_string()];
         for (_, b) in &self.shelf {
@@ -856,7 +977,7 @@ impl App {
         }
     }
     fn draw_explore(&mut self, ui: &mut egui::Ui) {
-        ui.heading("发现");
+        titled(ui, "发现");
         ui.horizontal(|ui| {
             let names: Vec<String> = self
                 .sources
@@ -962,7 +1083,7 @@ impl App {
     }
 
     fn draw_search(&mut self, ui: &mut egui::Ui) {
-        ui.heading("全源搜索");
+        titled(ui, "全源搜索");
         ui.horizontal(|ui| {
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
@@ -1036,7 +1157,7 @@ impl App {
     }
 
     fn draw_sources(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new("书源管理").size(22.0).strong());
+        titled(ui, "书源管理");
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.import_path)
@@ -1163,8 +1284,7 @@ impl App {
     }
     fn draw_reader(&mut self, ui: &mut egui::Ui) {
         let Some(book) = self.reader_book.clone() else {
-            ui.label(egui::RichText::new("阅读").size(22.0).strong());
-            ui.add_space(6.0);
+            titled(ui, "阅读");
             ui.label(egui::RichText::new("从书架或搜索结果里选一本书开始阅读。").weak());
             return;
         };
@@ -2046,8 +2166,7 @@ impl App {
     }
 
     pub fn draw_settings(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new("设置").size(22.0).strong());
-        ui.add_space(10.0);
+        titled(ui, "设置");
         let ctx_hint = ui
             .ctx()
             .system_theme()
