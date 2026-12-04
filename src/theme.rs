@@ -30,9 +30,84 @@ impl ReaderTheme {
     }
 }
 
+/// 外观模式：整窗配色（阅读区主题独立于它）
+pub const APPEARANCES: &[&str] = &["白天", "夜间", "跟随系统"];
+
+/// 一套界面配色。alpha 用于叠在 acrylic 毛玻璃上。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    pub dark: bool,
+    pub accent: [u8; 3],
+    pub on_accent: [u8; 3],
+    pub stat: [u8; 3],
+    pub card: [u8; 4],
+    pub nav: [u8; 4],
+    pub panel: [u8; 4],
+    pub window_fill: [u8; 4],
+    pub extreme: [u8; 4],
+    pub faint: [u8; 4],
+    pub inactive: [u8; 4],
+    pub hovered: [u8; 4],
+    pub active: [u8; 4],
+    pub acrylic: [u8; 4],
+    pub clear: [u8; 4],
+}
+
+impl Palette {
+    pub fn dark() -> Palette {
+        Palette {
+            dark: true,
+            accent: [64, 108, 235],
+            on_accent: [255, 255, 255],
+            stat: [126, 164, 255],
+            card: [255, 255, 255, 16],
+            nav: [16, 18, 24, 170],
+            panel: [22, 24, 30, 150],
+            window_fill: [26, 28, 34, 165],
+            extreme: [14, 16, 20, 175],
+            faint: [255, 255, 255, 12],
+            inactive: [255, 255, 255, 18],
+            hovered: [255, 255, 255, 36],
+            active: [255, 255, 255, 50],
+            acrylic: [24, 26, 32, 150],
+            clear: [16, 18, 22, 140],
+        }
+    }
+
+    pub fn light() -> Palette {
+        Palette {
+            dark: false,
+            accent: [58, 104, 230],
+            on_accent: [255, 255, 255],
+            stat: [58, 104, 230],
+            card: [255, 255, 255, 130],
+            nav: [250, 250, 252, 185],
+            panel: [245, 246, 250, 170],
+            window_fill: [252, 252, 253, 190],
+            extreme: [255, 255, 255, 215],
+            faint: [0, 0, 0, 10],
+            inactive: [0, 0, 0, 12],
+            hovered: [0, 0, 0, 22],
+            active: [0, 0, 0, 32],
+            acrylic: [250, 250, 252, 150],
+            clear: [243, 244, 247, 130],
+        }
+    }
+
+    pub fn of(dark: bool) -> Palette {
+        if dark {
+            Palette::dark()
+        } else {
+            Palette::light()
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReaderSettings {
+    /// "白天" | "夜间" | "跟随系统"
+    pub appearance: String,
     pub theme: String,
     pub font: f32,
     /// 行距倍数
@@ -56,6 +131,7 @@ pub struct ReaderSettings {
 impl Default for ReaderSettings {
     fn default() -> Self {
         ReaderSettings {
+            appearance: "跟随系统".into(),
             theme: "夜色".into(),
             font: 19.0,
             line_spacing: 1.7,
@@ -92,9 +168,29 @@ impl ReaderSettings {
     }
 }
 
+/// 外观模式 → 是否深色（跟随系统时由调用方给出系统结果）
+pub fn resolves_dark(appearance: &str, system_dark: bool) -> bool {
+    match appearance {
+        "白天" => false,
+        "夜间" => true,
+        _ => system_dark,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 外观三档() {
+        assert!(!resolves_dark("白天", true));
+        assert!(resolves_dark("夜间", false));
+        assert!(resolves_dark("跟随系统", true));
+        assert!(!resolves_dark("跟随系统", false));
+        let d = ReaderSettings::default();
+        assert_eq!(d.appearance, "跟随系统");
+        assert_ne!(Palette::dark().card, Palette::light().card);
+    }
 
     #[test]
     fn 主题查找与默认() {

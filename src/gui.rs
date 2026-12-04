@@ -142,6 +142,9 @@ pub struct App {
     pub shelf_group: String,
     pub progress_map: std::collections::HashMap<String, (usize, usize)>,
     pub last_read: Option<String>,
+    // 外观模式
+    pub applied_dark: Option<bool>,
+    pub hwnd: Option<std::num::NonZeroIsize>,
     pub rules_path: String,
     // 封面图
     pub covers: HashMap<String, egui::TextureHandle>,
@@ -164,7 +167,14 @@ fn find_cjk_font() -> Option<PathBuf> {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        apply_backdrop(cc);
+        use raw_window_handle::HasWindowHandle;
+        let mut hwnd: Option<std::num::NonZeroIsize> = None;
+        if let Ok(h) = cc.window_handle() {
+            if let raw_window_handle::RawWindowHandle::Win32(w) = h.as_raw() {
+                hwnd = std::num::NonZeroIsize::new(w.hwnd.get());
+            }
+        }
+        apply_backdrop(cc, hwnd);
         let mut fonts = egui::FontDefinitions::default();
         let mut font_note = String::new();
         if let Some(path) = find_cjk_font() {
@@ -252,10 +262,21 @@ impl App {
             shelf_group: "全部".to_string(),
             progress_map: std::collections::HashMap::new(),
             last_read,
+            applied_dark: None,
+            hwnd,
         };
         app.reload_rules();
         app.reload_rss();
-        app.reload_shelf()
+        let mut app = app.reload_shelf();
+        let sys_dark = cc
+            .egui_ctx
+            .system_theme()
+            .map(|t| t == egui::Theme::Dark)
+            .unwrap_or(true);
+        let want = crate::theme::resolves_dark(&app.settings.appearance, sys_dark);
+        apply_appearance(&cc.egui_ctx, want, app.hwnd);
+        app.applied_dark = Some(want);
+        app
     }
 
     fn reload_shelf(mut self) -> Self {
@@ -310,17 +331,55 @@ fn data_dir() -> PathBuf {
 
 // ------------------------------------------------ 主题
 
+use std::sync::atomic::AtomicU8;
+
+/// 当前界面是否为深色（0=浅色, 1=深色）。配色助手都读它，外观切换时刷新。
+pub(crate) static DARK_MODE: AtomicU8 = AtomicU8::new(1);
+
+pub(crate) fn pal() -> crate::theme::Palette {
+    crate::theme::Palette::of(DARK_MODE.load(std::sync::atomic::Ordering::Relaxed) == 1)
+}
+
 /// 主强调色（选中态 / 主按钮）
 pub(crate) fn accent() -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(64, 108, 235, 235)
+    let a = pal().accent;
+    egui::Color32::from_rgb(a[0], a[1], a[2])
 }
 /// 列表卡片底色（半透明，让 acrylic 透出来）
 pub(crate) fn card_color() -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 16)
+    let c = pal().card;
+    egui::Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
+}
+/// 侧栏底色
+pub(crate) fn nav_color() -> egui::Color32 {
+    let c = pal().nav;
+    egui::Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
+}
+/// 统计数字 / 模块大字母
+pub(crate) fn stat_color() -> egui::Color32 {
+    let a = pal().stat;
+    egui::Color32::from_rgb(a[0], a[1], a[2])
 }
 /// 次级文字
 pub(crate) fn dim() -> egui::Color32 {
-    egui::Color32::from_rgb(158, 164, 178)
+    if pal().dark {
+        egui::Color32::from_rgb(158, 164, 178)
+    } else {
+        egui::Color32::from_rgb(110, 116, 130)
+    }
+}
+
+/// 只存 HWND 的句柄壳，用于二次调用 window-vibrancy
+#[derive(Clone, Copy)]
+pub(crate) struct HwndHandle(pub std::num::NonZeroIsize);
+
+impl raw_window_handle::HasWindowHandle for HwndHandle {
+    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        let h = raw_window_handle::Win32WindowHandle::new(self.0);
+        Ok(unsafe {
+            raw_window_handle::WindowHandle::borrow_raw(raw_window_handle::RawWindowHandle::Win32(h))
+        })
+    }
 }
 
 pub(crate) fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -343,8 +402,9 @@ pub(crate) fn action_btn(text: &str) -> egui::Button<'_> {
 
 /// 次操作按钮（半透明底）
 pub(crate) fn ghost_btn(text: &str) -> egui::Button<'_> {
+    let a = pal().inactive;
     egui::Button::new(egui::RichText::new(text).size(14.0))
-        .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 24))
+        .fill(egui::Color32::from_rgba_unmultiplied(a[0], a[1], a[2], a[3].max(24)))
         .rounding(egui::Rounding::same(8))
         .min_size(egui::vec2(64.0, 30.0))
 }
@@ -359,8 +419,20 @@ pub(crate) fn title_btn(text: &str) -> egui::Button<'_> {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // 外观模式：白天 / 夜间 / 跟随系统（系统主题变化会被 winit 通知）
+        let sys_dark = ctx.system_theme().map(|t| t == egui::Theme::Dark).unwrap_or(true);
+        let want = crate::theme::resolves_dark(&self.settings.appearance, sys_dark);
+        if self.applied_dark != Some(want) {
+            apply_appearance(ctx, want, self.hwnd);
+            self.applied_dark = Some(want);
+        }
         self.poll(ctx);
         self.draw(ctx);
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        let c = pal().clear;
+        egui::Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]).to_normalized_gamma_f32()
     }
 }
 
@@ -499,9 +571,11 @@ impl App {
 
     fn draw(&mut self, ctx: &egui::Context) {
         egui::SidePanel::left("nav")
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 14)).fill(
-                egui::Color32::from_rgba_unmultiplied(16, 18, 24, 170),
-            ))
+            .frame(
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(10, 14))
+                    .fill(nav_color()),
+            )
             .show(ctx, |ui| {
                 ui.set_min_width(150.0);
                 ui.add_space(6.0);
@@ -671,7 +745,12 @@ impl App {
                                                 .size(30.0)
                                                 .weak(),
                                             )
-                                            .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18))
+                                            .fill(egui::Color32::from_rgba_unmultiplied(
+                                                if pal().dark { 255 } else { 0 },
+                                                if pal().dark { 255 } else { 0 },
+                                                if pal().dark { 255 } else { 0 },
+                                                18,
+                                            ))
                                             .stroke(egui::Stroke::NONE)
                                             .rounding(egui::Rounding::same(6))
                                             .min_size(egui::vec2(96.0, 132.0)),
@@ -1201,7 +1280,14 @@ impl App {
             });
         });
         if !self.reader_error.is_empty() {
-            ui.colored_label(egui::Color32::from_rgb(235, 120, 120), &self.reader_error);
+            ui.colored_label(
+                if pal().dark {
+                    egui::Color32::from_rgb(235, 120, 120)
+                } else {
+                    egui::Color32::from_rgb(190, 60, 60)
+                },
+                &self.reader_error,
+            );
         }
         ui.add_space(2.0);
         let bg = egui::Color32::from_rgb(th.bg[0], th.bg[1], th.bg[2]);
@@ -1673,20 +1759,46 @@ pub fn run() -> Result<(), eframe::Error> {
 
 /// 毛玻璃/acrylic 背景：Win10/11 的 DWM 模糊，egui 底色配半透明才透得出来。
 /// 不支持的系统自动退级：acrylic → mica → 无效果（普通不透明窗口）。
-fn apply_backdrop(cc: &eframe::CreationContext<'_>) {
-    // 0) 先定暗色基调，再叠半透明底色（否则暗底+暗字没法看）
-    cc.egui_ctx.set_visuals(egui::Visuals::dark());
+fn apply_backdrop(cc: &eframe::CreationContext<'_>, hwnd: Option<std::num::NonZeroIsize>) {
+    // 启动时先按设置解析一次外观；后续每帧对比系统主题变化
+    let sys_dark = cc
+        .egui_ctx
+        .system_theme()
+        .map(|t| t == egui::Theme::Dark)
+        .unwrap_or(true);
+    let dark = sys_dark;
+    DARK_MODE.store(if dark { 1 } else { 0 }, std::sync::atomic::Ordering::Relaxed);
+    cc.egui_ctx.set_visuals(if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    });
     // 1) 半透明底色：clear_color 默认就是 rgba(...,180)，这里再把面板调透
+    let p = crate::theme::Palette::of(dark);
     cc.egui_ctx.all_styles_mut(|s| {
-        s.visuals.panel_fill = egui::Color32::from_rgba_unmultiplied(22, 24, 30, 150);
-        s.visuals.window_fill = egui::Color32::from_rgba_unmultiplied(26, 28, 34, 160);
-        s.visuals.extreme_bg_color = egui::Color32::from_rgba_unmultiplied(14, 16, 20, 170);
-        s.visuals.faint_bg_color = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 12);
+        s.visuals.panel_fill = egui::Color32::from_rgba_unmultiplied(p.panel[0], p.panel[1], p.panel[2], p.panel[3]);
+        s.visuals.window_fill = egui::Color32::from_rgba_unmultiplied(
+            p.window_fill[0],
+            p.window_fill[1],
+            p.window_fill[2],
+            p.window_fill[3],
+        );
+        s.visuals.extreme_bg_color = egui::Color32::from_rgba_unmultiplied(
+            p.extreme[0],
+            p.extreme[1],
+            p.extreme[2],
+            p.extreme[3],
+        );
+        s.visuals.faint_bg_color =
+            egui::Color32::from_rgba_unmultiplied(p.faint[0], p.faint[1], p.faint[2], p.faint[3]);
         s.visuals.selection.bg_fill = accent().gamma_multiply(0.45);
         s.visuals.selection.stroke = egui::Stroke::new(1.2, accent());
-        s.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18);
-        s.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 34);
-        s.visuals.widgets.active.bg_fill = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 46);
+        s.visuals.widgets.inactive.bg_fill =
+            egui::Color32::from_rgba_unmultiplied(p.inactive[0], p.inactive[1], p.inactive[2], p.inactive[3]);
+        s.visuals.widgets.hovered.bg_fill =
+            egui::Color32::from_rgba_unmultiplied(p.hovered[0], p.hovered[1], p.hovered[2], p.hovered[3]);
+        s.visuals.widgets.active.bg_fill =
+            egui::Color32::from_rgba_unmultiplied(p.active[0], p.active[1], p.active[2], p.active[3]);
         // 字号体系：正文/按钮/标题/小字
         s.text_styles.insert(
             egui::TextStyle::Body,
@@ -1713,28 +1825,76 @@ fn apply_backdrop(cc: &eframe::CreationContext<'_>) {
         s.spacing.button_padding = egui::vec2(12.0, 6.0);
     });
     // 2) DWM 背景
-    match window_vibrancy::apply_acrylic(cc, None) {
+    match window_vibrancy::apply_acrylic(cc, Some((p.acrylic[0], p.acrylic[1], p.acrylic[2], p.acrylic[3]))) {
         Ok(()) => {}
         Err(_) => {
-            let _ = window_vibrancy::apply_mica(cc, None);
+            let _ = window_vibrancy::apply_mica(cc, Some(dark));
         }
     }
-    // 3) 深色标题栏（DWMWA_USE_IMMERSIVE_DARK_MODE = 20）
-    use raw_window_handle::HasWindowHandle;
-    if let Ok(h) = cc.window_handle() {
-        if let raw_window_handle::RawWindowHandle::Win32(w) = h.as_raw() {
-            let hwnd = w.hwnd.get() as windows_sys::Win32::Foundation::HWND;
-            let dark: i32 = 1; // BOOL
-            unsafe {
-                windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-                    hwnd,
-                    20,
-                    &dark as *const _ as *const core::ffi::c_void,
-                    4,
-                );
-            }
+    // 3) 标题栏深浅色（DWMWA_USE_IMMERSIVE_DARK_MODE = 20）
+    if let Some(h) = hwnd {
+        let flag: i32 = if dark { 1 } else { 0 };
+        unsafe {
+            windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                h.get() as _,
+                20,
+                &flag as *const _ as *const core::ffi::c_void,
+                4,
+            );
         }
     }
+}
+
+/// 运行中切换外观：重设 visuals、acrylic 色调与标题栏
+pub fn apply_appearance(ctx: &egui::Context, dark: bool, hwnd: Option<std::num::NonZeroIsize>) {
+    DARK_MODE.store(if dark { 1 } else { 0 }, std::sync::atomic::Ordering::Relaxed);
+    let p = crate::theme::Palette::of(dark);
+    ctx.set_visuals(if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    });
+    ctx.all_styles_mut(|s| {
+        s.visuals.panel_fill = egui::Color32::from_rgba_unmultiplied(p.panel[0], p.panel[1], p.panel[2], p.panel[3]);
+        s.visuals.window_fill = egui::Color32::from_rgba_unmultiplied(
+            p.window_fill[0],
+            p.window_fill[1],
+            p.window_fill[2],
+            p.window_fill[3],
+        );
+        s.visuals.extreme_bg_color = egui::Color32::from_rgba_unmultiplied(
+            p.extreme[0],
+            p.extreme[1],
+            p.extreme[2],
+            p.extreme[3],
+        );
+        s.visuals.faint_bg_color =
+            egui::Color32::from_rgba_unmultiplied(p.faint[0], p.faint[1], p.faint[2], p.faint[3]);
+        s.visuals.selection.bg_fill = accent().gamma_multiply(0.45);
+        s.visuals.selection.stroke = egui::Stroke::new(1.2, accent());
+        s.visuals.widgets.inactive.weak_bg_fill =
+            egui::Color32::from_rgba_unmultiplied(p.inactive[0], p.inactive[1], p.inactive[2], p.inactive[3]);
+        s.visuals.widgets.inactive.bg_fill =
+            egui::Color32::from_rgba_unmultiplied(p.inactive[0], p.inactive[1], p.inactive[2], p.inactive[3]);
+        s.visuals.widgets.hovered.bg_fill =
+            egui::Color32::from_rgba_unmultiplied(p.hovered[0], p.hovered[1], p.hovered[2], p.hovered[3]);
+        s.visuals.widgets.active.bg_fill =
+            egui::Color32::from_rgba_unmultiplied(p.active[0], p.active[1], p.active[2], p.active[3]);
+    });
+    if let Some(h) = hwnd {
+        let handle = HwndHandle(h);
+        let _ = window_vibrancy::apply_acrylic(&handle, Some((p.acrylic[0], p.acrylic[1], p.acrylic[2], p.acrylic[3])));
+        let flag: i32 = if dark { 1 } else { 0 };
+        unsafe {
+            windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                h.get() as _,
+                20,
+                &flag as *const _ as *const core::ffi::c_void,
+                4,
+            );
+        }
+    }
+    ctx.request_repaint();
 }
 
 impl App {
@@ -1796,7 +1956,7 @@ impl App {
                         egui::RichText::new(num.to_string())
                             .size(24.0)
                             .strong()
-                            .color(egui::Color32::from_rgb(126, 164, 255)),
+                            .color(stat_color()),
                     );
                     ui.label(egui::RichText::new(label).size(12.5).weak());
                 });
@@ -1869,7 +2029,7 @@ impl App {
                             egui::RichText::new(letter)
                                 .size(28.0)
                                 .strong()
-                                .color(egui::Color32::from_rgb(126, 164, 255)),
+                                .color(stat_color()),
                         );
                         ui.label(egui::RichText::new(title).size(17.0).strong());
                         ui.label(egui::RichText::new(desc).size(12.5).weak());
@@ -1888,7 +2048,25 @@ impl App {
     pub fn draw_settings(&mut self, ui: &mut egui::Ui) {
         ui.label(egui::RichText::new("设置").size(22.0).strong());
         ui.add_space(10.0);
+        let ctx_hint = ui
+            .ctx()
+            .system_theme()
+            .map(|t| t == egui::Theme::Dark);
         let changed = card(ui, |ui| {
+            ui.label(egui::RichText::new("外观").size(16.0).strong());
+            ui.horizontal(|ui| {
+                ui.label("模式");
+                for a in crate::theme::APPEARANCES {
+                    if ui.selectable_label(self.settings.appearance == *a, *a).clicked() {
+                        self.settings.appearance = a.to_string();
+                    }
+                }
+                let sys = ctx_hint.map(|d| if d { "系统当前：深色" } else { "系统当前：浅色" });
+                if let Some(t) = sys {
+                    ui.label(egui::RichText::new(t).size(12.5).weak());
+                }
+            });
+            ui.separator();
             ui.label(egui::RichText::new("阅读").size(16.0).strong());
             ui.add_space(4.0);
             let mut changed = false;
