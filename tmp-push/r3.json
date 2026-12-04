@@ -1,0 +1,35 @@
+{
+  "sha": "eda8fb789bd46343d56d3920111cf9981d9e961e",
+  "node_id": "C_kwDOWGSieNoAKGVkYThmYjc4OWJkNDYzNDNkNTZkMzkyMDExMWNmOTk4MWQ5ZTk2MWU",
+  "url": "https://api.github.com/repos/Xmboor/legado-rs/git/commits/eda8fb789bd46343d56d3920111cf9981d9e961e",
+  "html_url": "https://github.com/Xmboor/legado-rs/commit/eda8fb789bd46343d56d3920111cf9981d9e961e",
+  "author": {
+    "name": "Fzz",
+    "email": "xmboor@outlook.com",
+    "date": "2026-12-04T04:18:15Z"
+  },
+  "committer": {
+    "name": "Fzz",
+    "email": "xmboor@outlook.com",
+    "date": "2026-12-04T04:18:15Z"
+  },
+  "tree": {
+    "sha": "ddc3423a5786d3474f49e2c6c4b925b55bcb2524",
+    "url": "https://api.github.com/repos/Xmboor/legado-rs/git/trees/ddc3423a5786d3474f49e2c6c4b925b55bcb2524"
+  },
+  "message": "0.2.1: no-console GUI subsystem + acrylic backdrop + dark titlebar",
+  "parents": [
+    {
+      "sha": "dfaae71ef53647bf13db72c10e2e99e25c2991a3",
+      "url": "https://api.github.com/repos/Xmboor/legado-rs/git/commits/dfaae71ef53647bf13db72c10e2e99e25c2991a3",
+      "html_url": "https://github.com/Xmboor/legado-rs/commit/dfaae71ef53647bf13db72c10e2e99e25c2991a3"
+    }
+  ],
+  "verification": {
+    "verified": false,
+    "reason": "unsigned",
+    "signature": null,
+    "payload": null,
+    "verified_at": null
+  }
+}

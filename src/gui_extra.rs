@@ -51,26 +51,26 @@ impl App {
                     .hint_text("订阅源 JSON 路径，或 https:// 链接")
                     .desired_width(380.0),
             );
-            if ui.button("导入文件").clicked() {
+            if ui.add(crate::gui::ghost_btn("导入文件")).clicked() {
                 self.do_rss_import_file();
             }
-            if ui.button("导入链接").clicked() {
+            if ui.add(crate::gui::ghost_btn("导入链接")).clicked() {
                 self.do_rss_import_url();
             }
-            if ui.button("粘贴导入").clicked() {
+            if ui.add(crate::gui::ghost_btn("粘贴导入")).clicked() {
                 self.do_rss_import_clipboard();
             }
         });
         ui.add_space(6.0);
         // 工具行：批量启停
         ui.horizontal(|ui| {
-            if ui.button("全部启用").clicked() {
+            if ui.add(crate::gui::action_btn("全部启用")).clicked() {
                 self.rss_batch(true);
             }
-            if ui.button("全部停用").clicked() {
+            if ui.add(crate::gui::ghost_btn("全部停用")).clicked() {
                 self.rss_batch(false);
             }
-            if ui.button("删除停用").clicked() {
+            if ui.add(crate::gui::ghost_btn("删除停用")).clicked() {
                 self.rss_remove_disabled();
             }
             ui.separator();
@@ -105,7 +105,7 @@ impl App {
                         self.load_rss_articles(&url, 1);
                     }
                 }
-                if ui.small_button("删").clicked() {
+                if ui.add(crate::gui::ghost_btn("删")).clicked() {
                     let _ = self.store.remove(RSS, &s.source_url);
                     self.reload_rss();
                 }
@@ -130,25 +130,37 @@ impl App {
         egui::ScrollArea::vertical().show(ui, |ui| {
             let articles = self.rss_articles.clone();
             for a in &articles {
-                ui.horizontal(|ui| {
-                    let title = if a.time.is_empty() {
-                        a.title.clone()
-                    } else {
-                        format!("{}  ({})", a.title, a.time)
-                    };
-                    let btn = ui.add(
-                        egui::Button::new(egui::RichText::new(&title).size(15.0))
-                            .min_size(egui::vec2(420.0, 26.0)),
-                    );
-                    let btn = if let Some(desc) = self.rss_desc_of(a) {
-                        btn.on_hover_text(desc)
-                    } else {
-                        btn
-                    };
-                    if btn.clicked() {
-                        self.load_rss_content(a);
-                    }
+                crate::gui::card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            let btn = ui.add(egui::Button::new(
+                                egui::RichText::new(&a.title).size(15.5).strong(),
+                            ).fill(egui::Color32::TRANSPARENT).stroke(egui::Stroke::NONE));
+                            let btn = if let Some(desc) = self.rss_desc_of(a) {
+                                btn.on_hover_text(desc)
+                            } else {
+                                btn
+                            };
+                            if btn.clicked() {
+                                self.load_rss_content(a);
+                            }
+                            let sub = if a.time.is_empty() {
+                                a.desc.chars().take(50).collect::<String>()
+                            } else {
+                                a.time.clone()
+                            };
+                            if !sub.is_empty() {
+                                ui.label(egui::RichText::new(sub).size(12.5).weak());
+                            }
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add(crate::gui::ghost_btn("阅读")).clicked() {
+                                self.load_rss_content(a);
+                            }
+                        });
+                    });
                 });
+                ui.add_space(2.0);
             }
             if !articles.is_empty() {
                 ui.add_space(4.0);
@@ -357,17 +369,17 @@ impl App {
                     .hint_text("规则 JSON 路径")
                     .desired_width(380.0),
             );
-            if ui.button("导入").clicked() {
+            if ui.add(crate::gui::action_btn("导入")).clicked() {
                 let p = self.rules_path.trim().to_string();
                 match std::fs::read_to_string(&p) {
                     Ok(text) => self.rules_import_text(&text),
                     Err(e) => self.toast = format!("读取失败: {e}"),
                 }
             }
-            if ui.button("全部启用").clicked() {
+            if ui.add(crate::gui::ghost_btn("全部启用")).clicked() {
                 self.rules_batch(true);
             }
-            if ui.button("全部停用").clicked() {
+            if ui.add(crate::gui::ghost_btn("全部停用")).clicked() {
                 self.rules_batch(false);
             }
         });
@@ -388,7 +400,7 @@ impl App {
                         r.replacement,
                         if r.regex { "(正则)" } else { "" }
                     ));
-                    if ui.small_button("删").clicked() {
+                    if ui.add(crate::gui::ghost_btn("删")).clicked() {
                         let _ = self.store.remove(REPLACE, &r.name);
                         self.reload_rules();
                     }

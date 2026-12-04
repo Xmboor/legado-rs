@@ -1,0 +1,10 @@
+{
+  "ref": "refs/heads/main",
+  "node_id": "REF_kwDOWGSieK9yZWZzL2hlYWRzL21haW4",
+  "url": "https://api.github.com/repos/Xmboor/legado-rs/git/refs/heads/main",
+  "object": {
+    "sha": "eda8fb789bd46343d56d3920111cf9981d9e961e",
+    "type": "commit",
+    "url": "https://api.github.com/repos/Xmboor/legado-rs/git/commits/eda8fb789bd46343d56d3920111cf9981d9e961e"
+  }
+}

@@ -197,7 +197,7 @@ impl App {
             reader_index: 0,
             reader_content: String::new(),
             reader_ms: 0,
-            reader_font: 18.0,
+            reader_font: 19.0,
             reader_error: String::new(),
             toast: font_note,
             import_path: String::new(),
@@ -271,6 +271,54 @@ fn data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."));
     p.push("legado-rs-data");
     p
+}
+
+// ------------------------------------------------ 主题
+
+/// 主强调色（选中态 / 主按钮）
+pub(crate) fn accent() -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(64, 108, 235, 235)
+}
+/// 列表卡片底色（半透明，让 acrylic 透出来）
+pub(crate) fn card_color() -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 16)
+}
+/// 次级文字
+pub(crate) fn dim() -> egui::Color32 {
+    egui::Color32::from_rgb(158, 164, 178)
+}
+
+pub(crate) fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) {
+    egui::Frame::group(ui.style())
+        .fill(card_color())
+        .stroke(egui::Stroke::NONE)
+        .rounding(egui::Rounding::same(10))
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, add);
+}
+
+/// 主操作按钮
+pub(crate) fn action_btn(text: &str) -> egui::Button<'_> {
+    egui::Button::new(egui::RichText::new(text).size(15.0))
+        .fill(accent())
+        .rounding(egui::Rounding::same(8))
+        .min_size(egui::vec2(76.0, 32.0))
+}
+
+/// 次操作按钮（半透明底）
+pub(crate) fn ghost_btn(text: &str) -> egui::Button<'_> {
+    egui::Button::new(egui::RichText::new(text).size(14.0))
+        .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 24))
+        .rounding(egui::Rounding::same(8))
+        .min_size(egui::vec2(64.0, 30.0))
+}
+
+/// 无边框标题按钮（整行点按的手感）
+pub(crate) fn title_btn(text: &str) -> egui::Button<'_> {
+    egui::Button::new(egui::RichText::new(text).size(16.0).strong())
+        .fill(egui::Color32::TRANSPARENT)
+        .stroke(egui::Stroke::NONE)
+        .min_size(egui::vec2(0.0, 26.0))
 }
 
 impl eframe::App for App {
@@ -404,47 +452,92 @@ impl App {
     }
 
     fn draw(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("nav").show(ctx, |ui| {
-            ui.set_min_width(140.0);
-            ui.add_space(8.0);
-            ui.heading("📖 legado");
-            ui.add_space(8.0);
-            for (v, label) in [
-                (View::Shelf, "书架"),
-                (View::Explore, "发现"),
-                (View::Search, "搜索"),
-                (View::Sources, "书源"),
-                (View::Rss, "订阅"),
-                (View::Rules, "规则"),
-                (View::Reader, "阅读"),
-            ] {
-                if ui
-                    .selectable_label(self.view == v, format!("{label}"))
-                    .clicked()
-                {
-                    if v == View::Shelf {
-                        self.shelf = self
-                            .store
-                            .entries(SHELF)
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter_map(|(k, v)| {
-                                serde_json::from_str::<BookInfo>(&v).ok().map(|b| (k, b))
-                            })
-                            .collect();
-                        self.shelf.sort_by(|a, b| a.0.cmp(&b.0));
+        egui::SidePanel::left("nav")
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 14)).fill(
+                egui::Color32::from_rgba_unmultiplied(16, 18, 24, 170),
+            ))
+            .show(ctx, |ui| {
+                ui.set_min_width(150.0);
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("阅读 legado").size(21.0).strong());
+                ui.label(egui::RichText::new("Rust 引擎").size(12.0).weak());
+                ui.add_space(12.0);
+                for (v, label) in [
+                    (View::Shelf, "书架"),
+                    (View::Explore, "发现"),
+                    (View::Search, "搜索"),
+                    (View::Sources, "书源"),
+                    (View::Rss, "订阅"),
+                    (View::Rules, "规则"),
+                    (View::Reader, "阅读"),
+                ] {
+                    let sel = self.view == v;
+                    let fill = if sel {
+                        accent()
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    };
+                    let txt = if sel {
+                        egui::RichText::new(label).size(16.0).strong()
+                    } else {
+                        egui::RichText::new(label).size(16.0)
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(txt)
+                                .fill(fill)
+                                .stroke(egui::Stroke::NONE)
+                                .rounding(egui::Rounding::same(9))
+                                .min_size(egui::vec2(124.0, 36.0)),
+                        )
+                        .clicked()
+                    {
+                        if v == View::Shelf {
+                            self.shelf = self
+                                .store
+                                .entries(SHELF)
+                                .unwrap_or_default()
+                                .into_iter()
+                                .filter_map(|(k, v)| {
+                                    serde_json::from_str::<BookInfo>(&v).ok().map(|b| (k, b))
+                                })
+                                .collect();
+                            self.shelf.sort_by(|a, b| a.0.cmp(&b.0));
+                        }
+                        self.view = v;
                     }
-                    self.view = v;
+                    ui.add_space(3.0);
                 }
-            }
-            ui.separator();
-            ui.label(format!("书源 {} 个", self.sources.len()));
-            ui.label(format!("书架 {} 本", self.shelf.len()));
-            if !self.toast.is_empty() {
-                ui.separator();
-                ui.small(&self.toast);
-            }
-        });
+                ui.add_space(10.0);
+                egui::Frame::group(ui.style())
+                    .fill(card_color())
+                    .stroke(egui::Stroke::NONE)
+                    .rounding(egui::Rounding::same(10))
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "书源 {} · 书架 {}",
+                                self.sources.len(),
+                                self.shelf.len()
+                            ))
+                            .size(12.5)
+                            .weak(),
+                        );
+                    });
+                ui.add_space(8.0);
+                if !self.toast.is_empty() {
+                    egui::Frame::group(ui.style())
+                        .fill(card_color())
+                        .stroke(egui::Stroke::NONE)
+                        .rounding(egui::Rounding::same(10))
+                        .inner_margin(egui::Margin::symmetric(10, 8))
+                        .show(ui, |ui| {
+                            ui.set_max_width(128.0);
+                            ui.label(egui::RichText::new(&self.toast).size(12.5).weak());
+                        });
+                }
+            });
 
         egui::CentralPanel::default().show(ctx, |ui| match self.view {
             View::Shelf => self.draw_shelf(ui),
@@ -458,34 +551,56 @@ impl App {
     }
 
     fn draw_shelf(&mut self, ui: &mut egui::Ui) {
-        ui.heading("书架");
-        ui.add_space(4.0);
+        ui.label(egui::RichText::new("书架").size(22.0).strong());
+        ui.add_space(6.0);
         if self.shelf.is_empty() {
-            ui.label("书架为空。去「发现」或「搜索」找到书后点「加入书架」。");
+            ui.label(
+                egui::RichText::new("书架为空。去「发现」或「搜索」找到书后点「加入书架」。")
+                    .weak(),
+            );
             return;
         }
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (url, b) in self.shelf.clone() {
-                ui.horizontal(|ui| {
-                    let label = if b.author.is_empty() {
-                        b.name.clone()
-                    } else {
-                        format!("{} · {}", b.name, b.author)
-                    };
-                    if ui
-                        .add(
-                            egui::Button::new(egui::RichText::new(&label).size(16.0))
-                                .min_size(egui::vec2(360.0, 30.0)),
-                        )
-                        .clicked()
-                    {
-                        self.open_book(&url, &b);
-                    }
-                    if ui.small_button("移除").clicked() {
-                        let _ = self.store.remove(SHELF, &url);
-                        self.shelf.retain(|(k, _)| k != &url);
-                    }
+                let sub = if b.author.is_empty() {
+                    b.last_chapter.clone()
+                } else {
+                    format!(
+                        "{} · {}",
+                        b.author,
+                        b.last_chapter
+                            .lines()
+                            .next()
+                            .unwrap_or_default()
+                    )
+                };
+                card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if let Some(t) = self.cover(ui.ctx(), &b.cover_url) {
+                            ui.add(
+                                egui::Image::from_texture(&t)
+                                    .max_size(egui::vec2(42.0, 56.0))
+                                    .rounding(egui::Rounding::same(4)),
+                            );
+                        }
+                        ui.vertical(|ui| {
+                            if ui.add(title_btn(&b.name)).clicked() {
+                                self.open_book(&url, &b);
+                            }
+                            ui.label(egui::RichText::new(sub).size(12.5).weak());
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add(ghost_btn("移除")).clicked() {
+                                let _ = self.store.remove(SHELF, &url);
+                                self.shelf.retain(|(k, _)| k != &url);
+                            }
+                            if ui.add(action_btn("阅读")).clicked() {
+                                self.open_book(&url, &b);
+                            }
+                        });
+                    });
                 });
+                ui.add_space(2.0);
             }
         });
     }
@@ -534,46 +649,64 @@ impl App {
                     .suffix(" 页")
                     .range(1..=200),
             );
-            if ui.button("抓取").clicked() {
+            if ui.add(action_btn("抓取")).clicked() {
                 self.do_explore();
             }
             if self.explore_ms != 0 {
-                ui.label(format!("{}ms", self.explore_ms));
+                ui.label(egui::RichText::new(format!("{}ms", self.explore_ms)).weak());
             }
         });
-        ui.add_space(6.0);
+        ui.add_space(4.0);
         if self.explore_books.is_empty() {
-            ui.label("选好书源和分类后点「抓取」。");
+            ui.label(
+                egui::RichText::new("选好书源和分类后点「抓取」。").weak(),
+            );
             return;
         }
         egui::ScrollArea::vertical().show(ui, |ui| {
             let books = self.explore_books.clone();
             for (i, b) in books.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    if let Some(t) = self.cover(ui.ctx(), &b.cover_url) {
-                        ui.add(egui::Image::from_texture(&t).max_size(egui::vec2(34.0, 46.0)));
-                    }
-                    let label = if b.author.is_empty() {
-                        format!("[{i}] {}", b.name)
+                let sub = {
+                    let kind = if b.kind.is_empty() {
+                        String::new()
                     } else {
-                        format!("[{i}] {} · {}", b.name, b.author)
+                        format!("{} · ", b.kind)
                     };
-                    if ui
-                        .add(
-                            egui::Button::new(egui::RichText::new(&label).size(15.0))
-                                .min_size(egui::vec2(420.0, 28.0)),
-                        )
-                        .clicked()
-                    {
-                        self.fetch_book_info(b.book_url.clone());
+                    if b.author.is_empty() {
+                        format!("{}第 {} 本", kind, i + 1)
+                    } else {
+                        format!("{}{}", kind, b.author)
                     }
-                    if ui.small_button("加入书架").clicked() {
-                        let key = b.book_url.clone();
-                        let _ = self.store.put_json(SHELF, &key, b);
-                        self.shelf.push((key, b.clone()));
-                        self.toast = format!("已加入书架：{}", b.name);
-                    }
+                };
+                card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if let Some(t) = self.cover(ui.ctx(), &b.cover_url) {
+                            ui.add(
+                                egui::Image::from_texture(&t)
+                                    .max_size(egui::vec2(42.0, 56.0))
+                                    .rounding(egui::Rounding::same(4)),
+                            );
+                        }
+                        ui.vertical(|ui| {
+                            if ui.add(title_btn(&b.name)).clicked() {
+                                self.fetch_book_info(b.book_url.clone());
+                            }
+                            ui.label(egui::RichText::new(sub).size(12.5).weak());
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add(ghost_btn("加入书架")).clicked() {
+                                let key = b.book_url.clone();
+                                let _ = self.store.put_json(SHELF, &key, b);
+                                self.shelf.push((key, b.clone()));
+                                self.toast = format!("已加入书架：{}", b.name);
+                            }
+                            if ui.add(action_btn("打开")).clicked() {
+                                self.fetch_book_info(b.book_url.clone());
+                            }
+                        });
+                    });
                 });
+                ui.add_space(2.0);
             }
         });
     }
@@ -586,13 +719,13 @@ impl App {
                     .hint_text("书名 / 作者关键词")
                     .desired_width(320.0),
             );
-            let go = ui.button("搜索").clicked()
+            let go = ui.add(action_btn("搜索")).clicked()
                 || (resp.lost_focus()
                     && ui.input(|i| i.key_pressed(egui::Key::Enter)));
             if go && !self.query.trim().is_empty() {
                 self.do_search();
             }
-            if ui.button("停止").clicked() {
+            if ui.add(ghost_btn("停止")).clicked() {
                 self.stop_flag.store(true, Ordering::Relaxed);
                 self.toast = "已请求停止（正在跑的源跑完为止）".to_string();
             }
@@ -610,30 +743,44 @@ impl App {
             ui.add_space(6.0);
             let hits = self.hits.clone();
             for h in &hits {
-                ui.horizontal(|ui| {
-                    if let Some(t) = self.cover(ui.ctx(), &h.book.cover_url) {
-                        ui.add(egui::Image::from_texture(&t).max_size(egui::vec2(34.0, 46.0)));
-                    }
-                    let label = format!("{} · {} [{}]", h.book.name, h.book.author, h.source_name);
-                    if ui
-                        .add(
-                            egui::Button::new(egui::RichText::new(&label).size(15.0))
-                                .min_size(egui::vec2(420.0, 28.0)),
-                        )
-                        .clicked()
-                    {
-                        self.fetch_book_info(h.book.book_url.clone());
-                    }
-                    if ui.small_button("+书架").clicked() {
-                        let key = h.book.book_url.clone();
-                        let _ = self.store.put_json(SHELF, &key, &h.book);
-                        self.shelf.push((key, h.book.clone()));
-                        self.toast = format!("已加入书架：{}", h.book.name);
-                    }
+                let sub = format!(
+                    "{} · {}  [{}]",
+                    h.book.author,
+                    h.book.kind,
+                    h.source_name
+                );
+                card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if let Some(t) = self.cover(ui.ctx(), &h.book.cover_url) {
+                            ui.add(
+                                egui::Image::from_texture(&t)
+                                    .max_size(egui::vec2(42.0, 56.0))
+                                    .rounding(egui::Rounding::same(4)),
+                            );
+                        }
+                        ui.vertical(|ui| {
+                            if ui.add(title_btn(&h.book.name)).clicked() {
+                                self.fetch_book_info(h.book.book_url.clone());
+                            }
+                            ui.label(egui::RichText::new(sub).size(12.5).weak());
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add(ghost_btn("+书架")).clicked() {
+                                let key = h.book.book_url.clone();
+                                let _ = self.store.put_json(SHELF, &key, &h.book);
+                                self.shelf.push((key, h.book.clone()));
+                                self.toast = format!("已加入书架：{}", h.book.name);
+                            }
+                            if ui.add(action_btn("打开")).clicked() {
+                                self.fetch_book_info(h.book.book_url.clone());
+                            }
+                        });
+                    });
                 });
+                ui.add_space(2.0);
             }
             if self.hits.is_empty() {
-                ui.label("暂无结果。");
+                ui.label(egui::RichText::new("暂无结果。").weak());
             }
         });
     }
@@ -646,7 +793,7 @@ impl App {
                     .hint_text("书源 JSON 文件路径（可多个，用 ; 分隔）")
                     .desired_width(420.0),
             );
-            if ui.button("导入").clicked() {
+            if ui.add(action_btn("导入")).clicked() {
                 self.do_import();
             }
         });
@@ -666,7 +813,7 @@ impl App {
                             "(可搜索)"
                         }
                     ));
-                    if ui.small_button("删除").clicked() {
+                    if ui.add(ghost_btn("删除")).clicked() {
                         let _ = self.store.remove(SOURCES, &s.book_source_url);
                         self.sources.remove(i);
                         self.clients.remove(&s.book_source_url);
@@ -700,11 +847,11 @@ impl App {
                 ui.label(format!("· {}", book.author));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("上一章").clicked() && self.reader_index > 0 {
+                if ui.add(ghost_btn("上一章")).clicked() && self.reader_index > 0 {
                     self.reader_index -= 1;
                     self.fetch_content();
                 }
-                if ui.button("下一章").clicked()
+                if ui.add(ghost_btn("下一章")).clicked()
                     && self.reader_index + 1 < self.reader_chapters.len()
                 {
                     self.reader_index += 1;
@@ -713,7 +860,7 @@ impl App {
                 ui.add(
                     egui::DragValue::new(&mut self.reader_font)
                         .prefix("字号 ")
-                        .range(10.0..=40.0)
+                        .range(12.0..=40.0)
                         .speed(0.5),
                 );
             });
@@ -744,23 +891,49 @@ impl App {
             .id_salt("content")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let size = self.reader_font;
-                let text = self.reader_content.clone();
-                if text.is_empty() {
-                    ui.label("正在加载正文…（点目录里的章节开始）");
-                } else {
-                    ui.label(
-                        egui::RichText::new(&text)
-                            .size(size),
-                    );
-                }
-                ui.add_space(10.0);
-                if ui.button("⬇ 下一章").clicked()
-                    && self.reader_index + 1 < self.reader_chapters.len()
-                {
-                    self.reader_index += 1;
-                    self.fetch_content();
-                }
+                // 居中栏：阅读宽度约 780px，段落间留白
+                let avail = ui.available_width();
+                let col = 780.0_f32.min(avail - 24.0);
+                let pad = ((avail - col) / 2.0).max(6.0);
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    ui.vertical(|ui| {
+                        ui.set_max_width(col - pad);
+                        let size = self.reader_font;
+                        let text = self.reader_content.clone();
+                        if text.is_empty() {
+                            ui.label(
+                                egui::RichText::new("正在加载正文…（点上方目录里的章节开始）")
+                                    .weak(),
+                            );
+                        } else {
+                            for para in text.split('\n') {
+                                let para = para.trim();
+                                if para.is_empty() {
+                                    continue;
+                                }
+                                ui.label(
+                                    egui::RichText::new(para)
+                                        .size(size)
+                                        .line_height(Some(size * 1.7))
+                                        .color(egui::Color32::from_rgb(214, 218, 228)),
+                                );
+                                ui.add_space(7.0);
+                            }
+                        }
+                        ui.add_space(14.0);
+                        if self.reader_index + 1 < self.reader_chapters.len() {
+                            ui.horizontal(|ui| {
+                                if ui.add(action_btn("下一章 →")).clicked() {
+                                    self.reader_index += 1;
+                                    self.fetch_content();
+                                }
+                            });
+                        }
+                    });
+                });
+                ui.add_space(16.0);
             });
     }
 
@@ -1076,12 +1249,43 @@ pub fn run() -> Result<(), eframe::Error> {
 /// 毛玻璃/acrylic 背景：Win10/11 的 DWM 模糊，egui 底色配半透明才透得出来。
 /// 不支持的系统自动退级：acrylic → mica → 无效果（普通不透明窗口）。
 fn apply_backdrop(cc: &eframe::CreationContext<'_>) {
+    // 0) 先定暗色基调，再叠半透明底色（否则暗底+暗字没法看）
+    cc.egui_ctx.set_visuals(egui::Visuals::dark());
     // 1) 半透明底色：clear_color 默认就是 rgba(...,180)，这里再把面板调透
-    cc.egui_ctx.style_mut(|s| {
-        s.visuals.panel_fill = egui::Color32::from_rgba_unmultiplied(20, 22, 26, 150);
-        s.visuals.window_fill = egui::Color32::from_rgba_unmultiplied(20, 22, 26, 150);
-        s.visuals.extreme_bg_color = egui::Color32::from_rgba_unmultiplied(12, 14, 18, 170);
-        s.visuals.faint_bg_color = egui::Color32::from_rgba_unmultiplied(30, 32, 36, 140);
+    cc.egui_ctx.all_styles_mut(|s| {
+        s.visuals.panel_fill = egui::Color32::from_rgba_unmultiplied(22, 24, 30, 150);
+        s.visuals.window_fill = egui::Color32::from_rgba_unmultiplied(26, 28, 34, 160);
+        s.visuals.extreme_bg_color = egui::Color32::from_rgba_unmultiplied(14, 16, 20, 170);
+        s.visuals.faint_bg_color = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 12);
+        s.visuals.selection.bg_fill = accent().gamma_multiply(0.45);
+        s.visuals.selection.stroke = egui::Stroke::new(1.2, accent());
+        s.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18);
+        s.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 34);
+        s.visuals.widgets.active.bg_fill = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 46);
+        // 字号体系：正文/按钮/标题/小字
+        s.text_styles.insert(
+            egui::TextStyle::Body,
+            egui::FontId::new(16.0, egui::FontFamily::Proportional),
+        );
+        s.text_styles.insert(
+            egui::TextStyle::Button,
+            egui::FontId::new(15.0, egui::FontFamily::Proportional),
+        );
+        s.text_styles.insert(
+            egui::TextStyle::Heading,
+            egui::FontId::new(21.0, egui::FontFamily::Proportional),
+        );
+        s.text_styles.insert(
+            egui::TextStyle::Small,
+            egui::FontId::new(12.5, egui::FontFamily::Proportional),
+        );
+        s.text_styles.insert(
+            egui::TextStyle::Monospace,
+            egui::FontId::new(14.0, egui::FontFamily::Monospace),
+        );
+        // 间距与圆角
+        s.spacing.item_spacing = egui::vec2(10.0, 8.0);
+        s.spacing.button_padding = egui::vec2(12.0, 6.0);
     });
     // 2) DWM 背景
     match window_vibrancy::apply_acrylic(cc, None) {
