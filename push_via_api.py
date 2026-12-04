@@ -137,16 +137,9 @@ status, tree = request("POST", "git/trees", {"tree": tree_items})
 assert status in (200, 201), tree
 print("tree ok", flush=True)
 
-msg = (
-    "legado-rs 0.2.0: rule engine (Rust port) + search scheduler + desktop reader\n\n"
-    "- rule engine: line-by-line port of AnalyzeByJSoup/RuleAnalyzer/SourceRule/AnalyzeByRegex,\n"
-    "  jsoup :containsOwn(), @js:(boa), @Json:(custom JSONPath), @XPath:(sxd),\n"
-    "  ##regex##, @put/@get/{{}}/$1, inline URL options and GBK decoding\n"
-    "- scheduler: bounded pool + EWMA latency priority + deadline + early stop + streaming\n"
-    "- storage: single-file redb (sources/rss/shelf/rules/toc/content/progress)\n"
-    "- desktop: eframe window, runtime CJK fonts, async cover loading\n"
-    "- tests: 48 unit + 5 offline fixture regressions on a real book source"
-)
+import subprocess as _sp
+_r = _sp.run(["git", "log", "--format=%B", "-1"], capture_output=True)
+msg = _r.stdout.decode("utf-8", "replace").strip() or "update"
 status, commit = request(
     "POST",
     "git/commits",

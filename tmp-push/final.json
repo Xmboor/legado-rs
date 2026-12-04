@@ -1,0 +1,90 @@
+{
+  "sha": "d652cbeb9353a409b7ef16010d1bb18a035f0379",
+  "node_id": "C_kwDOWGSieNoAKGQ2NTJjYmViOTM1M2E0MDliN2VmMTYwMTBkMWJiMThhMDM1ZjAzNzk",
+  "commit": {
+    "author": {
+      "name": "Fzz",
+      "email": "xmboor@outlook.com",
+      "date": "2026-12-04T08:53:52Z"
+    },
+    "committer": {
+      "name": "Fzz",
+      "email": "xmboor@outlook.com",
+      "date": "2026-12-04T08:53:52Z"
+    },
+    "message": "legado-rs 0.2.0: rule engine (Rust port) + search scheduler + desktop reader\n\n- rule engine: line-by-line port of AnalyzeByJSoup/RuleAnalyzer/SourceRule/AnalyzeByRegex,\n  jsoup :containsOwn(), @js:(boa), @Json:(custom JSONPath), @XPath:(sxd),\n  ##regex##, @put/@get/{{}}/$1, inline URL options and GBK decoding\n- scheduler: bounded pool + EWMA latency priority + deadline + early stop + streaming\n- storage: single-file redb (sources/rss/shelf/rules/toc/content/progress)\n- desktop: eframe window, runtime CJK fonts, async cover loading\n- tests: 48 unit + 5 offline fixture regressions on a real book source",
+    "tree": {
+      "sha": "f0763c526a6e7281ce7d9d3e2e727c5b9cd1fc1d",
+      "url": "https://api.github.com/repos/Xmboor/legado-rs/git/trees/f0763c526a6e7281ce7d9d3e2e727c5b9cd1fc1d"
+    },
+    "url": "https://api.github.com/repos/Xmboor/legado-rs/git/commits/d652cbeb9353a409b7ef16010d1bb18a035f0379",
+    "comment_count": 0,
+    "verification": {
+      "verified": false,
+      "reason": "unsigned",
+      "signature": null,
+      "payload": null,
+      "verified_at": null
+    }
+  },
+  "url": "https://api.github.com/repos/Xmboor/legado-rs/commits/d652cbeb9353a409b7ef16010d1bb18a035f0379",
+  "html_url": "https://github.com/Xmboor/legado-rs/commit/d652cbeb9353a409b7ef16010d1bb18a035f0379",
+  "comments_url": "https://api.github.com/repos/Xmboor/legado-rs/commits/d652cbeb9353a409b7ef16010d1bb18a035f0379/comments",
+  "author": {
+    "login": "Xmboor",
+    "id": 13924012,
+    "node_id": "MDQ6VXNlcjEzOTI0MDEy",
+    "avatar_url": "https://avatars.githubusercontent.com/u/13924012?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/Xmboor",
+    "html_url": "https://github.com/Xmboor",
+    "followers_url": "https://api.github.com/users/Xmboor/followers",
+    "following_url": "https://api.github.com/users/Xmboor/following{/other_user}",
+    "gists_url": "https://api.github.com/users/Xmboor/gists{/gist_id}",
+    "starred_url": "https://api.github.com/users/Xmboor/starred{/owner}{/repo}",
+    "subscriptions_url": "https://api.github.com/users/Xmboor/subscriptions",
+    "organizations_url": "https://api.github.com/users/Xmboor/orgs",
+    "repos_url": "https://api.github.com/users/Xmboor/repos",
+    "events_url": "https://api.github.com/users/Xmboor/events{/privacy}",
+    "received_events_url": "https://api.github.com/users/Xmboor/received_events",
+    "type": "User",
+    "user_view_type": "public",
+    "site_admin": false
+  },
+  "committer": {
+    "login": "Xmboor",
+    "id": 13924012,
+    "node_id": "MDQ6VXNlcjEzOTI0MDEy",
+    "avatar_url": "https://avatars.githubusercontent.com/u/13924012?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/Xmboor",
+    "html_url": "https://github.com/Xmboor",
+    "followers_url": "https://api.github.com/users/Xmboor/followers",
+    "following_url": "https://api.github.com/users/Xmboor/following{/other_user}",
+    "gists_url": "https://api.github.com/users/Xmboor/gists{/gist_id}",
+    "starred_url": "https://api.github.com/users/Xmboor/starred{/owner}{/repo}",
+    "subscriptions_url": "https://api.github.com/users/Xmboor/subscriptions",
+    "organizations_url": "https://api.github.com/users/Xmboor/orgs",
+    "repos_url": "https://api.github.com/users/Xmboor/repos",
+    "events_url": "https://api.github.com/users/Xmboor/events{/privacy}",
+    "received_events_url": "https://api.github.com/users/Xmboor/received_events",
+    "type": "User",
+    "user_view_type": "public",
+    "site_admin": false
+  },
+  "parents": [
+    {
+      "sha": "eaa13181e5824b9db2f7a3cf2d5631ca3f15150c",
+      "url": "https://api.github.com/repos/Xmboor/legado-rs/commits/eaa13181e5824b9db2f7a3cf2d5631ca3f15150c",
+      "html_url": "https://github.com/Xmboor/legado-rs/commit/eaa13181e5824b9db2f7a3cf2d5631ca3f15150c"
+    }
+  ],
+  "stats": {
+    "total": 0,
+    "additions": 0,
+    "deletions": 0
+  },
+  "files": [
+
+  ]
+}
