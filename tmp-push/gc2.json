@@ -1,0 +1,35 @@
+{
+  "sha": "0264c62e94f526a334e035304a54f20208781f9b",
+  "node_id": "C_kwDOWGSieNoAKDAyNjRjNjJlOTRmNTI2YTMzNGUwMzUzMDRhNTRmMjAyMDg3ODFmOWI",
+  "url": "https://api.github.com/repos/Xmboor/legado-rs/git/commits/0264c62e94f526a334e035304a54f20208781f9b",
+  "html_url": "https://github.com/Xmboor/legado-rs/commit/0264c62e94f526a334e035304a54f20208781f9b",
+  "author": {
+    "name": "Fzz",
+    "email": "xmboor@outlook.com",
+    "date": "2026-12-04T08:36:58Z"
+  },
+  "committer": {
+    "name": "Fzz",
+    "email": "xmboor@outlook.com",
+    "date": "2026-12-04T08:36:58Z"
+  },
+  "tree": {
+    "sha": "1606a1eb7459b468e70fe90c684ab9f6491e4efb",
+    "url": "https://api.github.com/repos/Xmboor/legado-rs/git/trees/1606a1eb7459b468e70fe90c684ab9f6491e4efb"
+  },
+  "message": "legado-rs 0.2.0: rule engine (Rust port) + search scheduler + desktop reader\n\n- rule engine: line-by-line port of AnalyzeByJSoup/RuleAnalyzer/SourceRule/AnalyzeByRegex,\n  jsoup :containsOwn(), @js:(boa), @Json:(custom JSONPath), @XPath:(sxd),\n  ##regex##, @put/@get/{{}}/$1, inline URL options and GBK decoding\n- scheduler: bounded pool + EWMA latency priority + deadline + early stop + streaming\n- storage: single-file redb (sources/rss/shelf/rules/toc/content/progress)\n- desktop: eframe window, runtime CJK fonts, async cover loading\n- tests: 48 unit + 5 offline fixture regressions on a real book source",
+  "parents": [
+    {
+      "sha": "f73ab14d38b78f80e2f0f1cf0e36c85ab1e87b85",
+      "url": "https://api.github.com/repos/Xmboor/legado-rs/git/commits/f73ab14d38b78f80e2f0f1cf0e36c85ab1e87b85",
+      "html_url": "https://github.com/Xmboor/legado-rs/commit/f73ab14d38b78f80e2f0f1cf0e36c85ab1e87b85"
+    }
+  ],
+  "verification": {
+    "verified": false,
+    "reason": "unsigned",
+    "signature": null,
+    "payload": null,
+    "verified_at": null
+  }
+}
