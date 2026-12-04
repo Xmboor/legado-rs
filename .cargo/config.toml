@@ -1,0 +1,16 @@
+[source.crates-io]
+replace-with = 'rsproxy-sparse'
+
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"
+
+[registries.rsproxy]
+index = "https://rsproxy.cn/crates.io-index"
+
+[net]
+git-fetch-with-cli = true
+
+# windows-gnu 工具链：windows-sys 的 raw-dylib 需要 dlltool + as（rustup 只裁剪了链接器），
+# 这里指向本地独立安装的 mingw-w64（D:/DevTools/mingw64，来自清华 MSYS2 镜像，未改系统环境）。
+[env]
+PATH = { value = "D:/DevTools/mingw64/bin;{PATH}", force = true }

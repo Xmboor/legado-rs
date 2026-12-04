@@ -1,0 +1,8 @@
+target/
+legado-rs-data/
+fixtures/html/
+check.txt
+t.txt
+f.txt
+patch_*.py
+*.redb
